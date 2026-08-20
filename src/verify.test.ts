@@ -79,4 +79,28 @@ describe('TokenVerifier', () => {
     const r = await new TokenVerifier({ jwksUri: 'x', audience: 'api1', fetch: fetchJwks(jwks) }).verify(token)
     expect(r.subject).toBe('u1')
   })
+
+  it('rejects a token with no audience when one is required', async () => {
+    const { key, jwks } = await keyAndJwks()
+    const token = await sign(key, { sub: 'u1', exp: now() + 60 }) // no aud claim
+    await expect(
+      new TokenVerifier({ jwksUri: 'x', audience: 'api1', fetch: fetchJwks(jwks) }).verify(token),
+    ).rejects.toThrow(/audience/)
+  })
+
+  it('rejects a malformed JWT', async () => {
+    const { jwks } = await keyAndJwks()
+    await expect(new TokenVerifier({ jwksUri: 'x', fetch: fetchJwks(jwks) }).verify('a.b')).rejects.toThrow(/malformed/)
+  })
+
+  it('throws when the JWKS cannot be fetched, and when no key matches the kid', async () => {
+    const { key } = await keyAndJwks()
+    const token = await sign(key, { sub: 'u1', exp: now() + 60 })
+    await expect(
+      new TokenVerifier({ jwksUri: 'x', fetch: (async () => new Response('', { status: 500 })) as unknown as typeof fetch }).verify(token),
+    ).rejects.toThrow(/JWKS fetch failed/)
+    await expect(
+      new TokenVerifier({ jwksUri: 'x', fetch: fetchJwks({ keys: [] }) }).verify(token),
+    ).rejects.toThrow(/no matching JWK/)
+  })
 })

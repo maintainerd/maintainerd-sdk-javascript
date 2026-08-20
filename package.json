@@ -51,9 +51,11 @@
     "build": "tsup",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:cov": "vitest run --coverage",
     "prepublishOnly": "npm run build"
   },
   "devDependencies": {
+    "@vitest/coverage-v8": "^3.2.6",
     "tsup": "^8.5.0",
     "typescript": "~5.9.3",
     "vitest": "^3.2.6"

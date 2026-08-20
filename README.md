@@ -1,124 +1,126 @@
 # @maintainerd/sdk
 
-> The **isomorphic** JavaScript/TypeScript SDK for maintainerd — auth (OAuth2
-> login, M2M credentials, token verification) and API access. Works in **both**
-> browsers and **Node.js**, and is **framework-agnostic** (pure JS — no React,
-> no hooks). Auth is written once here so no app rewrites it.
+> The official JavaScript/TypeScript SDK for **maintainerd** — OAuth2/OIDC login,
+> machine-to-machine credentials, token verification, and API access.
+> **Isomorphic** (browsers **and** Node.js), **framework-agnostic** (pure JS — no
+> React/Vue/Svelte specifics), **zero runtime dependencies**.
 
-The browser counterpart to the Go [`maintainerd-sdk`](https://github.com/maintainerd/maintainerd-sdk):
-same job (**call** maintainerd + verify identity), for the JS runtime.
+Write your auth once and reuse it across every app that talks to maintainerd.
 
-## Do you need a "kit" for the frontend too?
+```bash
+npm install @maintainerd/sdk
+```
 
-**No.** The Go **kit** is a *service* framework (config, logging, server, PEP) —
-backend concerns. A frontend's repeating auth is **client-side OAuth**, which is
-the SDK's job. And by staying **framework-agnostic** (no React hooks, no
-Vue/Svelte specifics), this one package works with any framework. A shared **UI /
-design-system** library would be a separate concern (a `maintainerd-ui` repo),
-not an auth kit.
+## Features
 
-## Two entry points (that's how it's isomorphic)
+- **Browser login** — OAuth2 `authorization_code` + **PKCE** against the identity
+  app, with automatic token refresh, logout, and userinfo.
+- **Two token-delivery modes** — **bearer** (token in body → `Authorization`
+  header) and **cookie** (httpOnly `__Host-*` cookies; the app never touches
+  tokens), matching how maintainerd-auth issues tokens.
+- **Machine-to-machine** — `client_credentials` and `private_key_jwt` (RFC 7523)
+  for backend services authenticating as themselves.
+- **Token verification** — validate maintainerd JWTs locally against the JWKS
+  (RS256), or remotely via **introspection** (RFC 7662). **Revocation** (RFC 7009)
+  included.
+- **API client** — a small fetch wrapper that attaches the token and surfaces 401s.
+- **OIDC discovery** — resolve auth's endpoints from its issuer.
+
+## Two entry points
+
+The interactive login needs `window`/`sessionStorage`; everything else is
+isomorphic. So the package is split so Node never imports browser globals:
 
 | Import | Runs in | Contains |
 |--------|---------|----------|
-| `@maintainerd/sdk` | **browser + Node** | `clientCredentials`, `privateKeyJwt`, `staticToken` (M2M auth), `TokenVerifier` (JWKS), `discover`, `ApiClient` |
-| `@maintainerd/sdk/browser` | **browser only** | `OAuthClient` (interactive login: PKCE + redirects), `sessionTokenStore` — plus a re-export of the core |
+| `@maintainerd/sdk` | **browser + Node** | `clientCredentials`, `privateKeyJwt`, `staticToken`, `TokenVerifier`, `introspect`, `revoke`, `discover`, `ApiClient` |
+| `@maintainerd/sdk/browser` | **browser only** | `OAuthClient` (interactive login), `sessionTokenStore` — plus a re-export of the core |
 
-The isomorphic core touches no browser globals; the interactive login (which
-needs `window` + `sessionStorage`) is isolated in `/browser`, so importing the
-core in Node never breaks.
+## Quick start
 
-## Frontend — log a user in (browser)
+### Frontend — sign a user in
 
 ```ts
 import { OAuthClient, ApiClient } from '@maintainerd/sdk/browser'
 
 const auth = new OAuthClient({
   issuer: 'https://identity.auth.maintainerd.local',   // OIDC issuer
-  clientId: CONSOLE_OAUTH_CLIENT_ID,                    // console_oauth_client_id from core setup
+  clientId: CONSOLE_OAUTH_CLIENT_ID,                    // from maintainerd setup
   redirectUri: 'https://console.maintainerd.local/auth/callback',
-  audience: 'https://core.maintainerd.local',           // the API audience
+  audience: 'https://core.maintainerd.local',           // the API you'll call
 })
-// not signed in?  → auth.login();  on /auth/callback → await auth.handleCallback()
 
-const api = new ApiClient({ baseUrl: '/api/v1', getToken: () => auth.getAccessToken(), onUnauthorized: () => auth.login() })
+// guard:  if (!auth.isAuthenticated()) await auth.login()
+// callback route:  const { returnTo } = await auth.handleCallback()
+
+const api = new ApiClient({
+  baseUrl: '/api/v1',
+  getToken: () => auth.getAccessToken(),
+  onUnauthorized: () => auth.login(),
+})
 const tenants = await api.get('/tenants')
 ```
 
-## Backend — a Node service authenticating (M2M) + verifying tokens
+### Backend (Node) — authenticate as a service + verify tokens
 
 ```ts
 import { privateKeyJwt, TokenVerifier, ApiClient, discover } from '@maintainerd/sdk'
 
 const oidc = await discover('https://identity.auth.maintainerd.local')
 
-// call another service AS this service (RFC 7523 private_key_jwt)
 const creds = privateKeyJwt({
   tokenEndpoint: oidc.token_endpoint,
   clientId: MY_CLIENT_ID,
-  privateKeyPkcs8Pem: MY_PRIVATE_KEY,   // PKCS#8 PEM
+  privateKeyPkcs8Pem: MY_PRIVATE_KEY,        // PKCS#8 PEM
   audience: 'https://core.maintainerd.local',
 })
 const api = new ApiClient({ baseUrl: CORE_API, getToken: () => creds.token() })
 
-// verify incoming tokens (this service as a resource server)
 const verifier = new TokenVerifier({ jwksUri: oidc.jwks_uri, issuer: oidc.issuer, audience: MY_AUDIENCE })
-const claims = await verifier.verify(bearerToken) // → { subject, tenant, scopes, claims }
+const claims = await verifier.verify(bearerToken) // { subject, tenant, scopes, claims }
 ```
 
-## Two token-delivery modes (matching auth)
+## Two token-delivery modes
 
-Auth issues tokens two ways; the SDK does both, chosen per `OAuthClient`:
-
-- **`tokenDelivery: 'bearer'`** (default) — tokens come back in the response body;
-  the SDK stores them and attaches `Authorization: Bearer <token>`. Use
-  `ApiClient({ getToken })`.
+- **`tokenDelivery: 'bearer'`** (default) — tokens returned in the body; the SDK
+  stores them and sends `Authorization: Bearer …`. Pair with `ApiClient({ getToken })`.
 - **`tokenDelivery: 'cookie'`** — the SDK sends `X-Token-Delivery: cookie`; auth
   sets httpOnly, Secure `__Host-access_token` / `__Host-id_token` /
-  `__Secure-refresh_token` cookies; the app never touches the tokens. Use
-  `ApiClient({ withCredentials: true })`. The most secure option for a
-  same-origin SPA — a script can't read an httpOnly cookie.
-
-```ts
-const auth = new OAuthClient({ /* … */, tokenDelivery: 'cookie' })
-const api  = new ApiClient({ baseUrl: '/api/v1', withCredentials: true, onUnauthorized: () => auth.login() })
-const me   = await auth.userInfo() // confirms the server-side (cookie) session
-```
-
-## Full OAuth surface for third-party apps
-
-- **Login**: `OAuthClient.login()` / `handleCallback()` — authorization_code + PKCE.
-- **Session**: `getAccessToken()`, `isAuthenticated()`, `userInfo()`, `logout()`.
-- **M2M** (backend): `clientCredentials`, `privateKeyJwt`.
-- **Verify**: `TokenVerifier` (local JWKS) — or `introspect()` (RFC 7662) to ask auth.
-- **Revoke**: `revoke()` (RFC 7009).
-- **Discovery**: `discover()`.
+  `__Secure-refresh_token` cookies. The app never sees the tokens. Pair with
+  `ApiClient({ withCredentials: true })`; use `auth.userInfo()` to confirm the
+  session. The most secure choice for a same-origin SPA.
 
 ## Security
 
-Written to the same bar as maintainerd-auth:
-
 - **PKCE** (S256) on every login; **`state`** for CSRF (constant-time compared);
-  **`nonce`** + full **id_token verification** (signature via JWKS + `iss`/`aud`/
-  `exp`/`nonce`) in bearer mode.
-- **`TokenVerifier`** is **RS256-only** (rejects `alg: none` / HS-family — no alg
-  confusion), verifies signature, `exp`/`nbf` (with clock-skew leeway), `iss`,
-  and `aud` (string or array). Rotates keys on a `kid` miss.
-- httpOnly cookie mode keeps tokens out of JS entirely.
-- Covered by tests (`vitest`): PKCE vectors, verifier rejection paths, CSRF, and
-  the cookie-mode contract.
+  **`nonce`** + full **id_token verification** (JWKS signature + `iss`/`aud`/`exp`
+  /`nonce`) in bearer mode.
+- **`TokenVerifier` is RS256-only** — rejects `alg: none` and HS-family tokens
+  (no algorithm-confusion), verifies the signature, `exp`/`nbf` (clock-skew
+  leeway), `iss`, and `aud` (string or array); rotates keys on a `kid` miss.
+- httpOnly cookie mode keeps tokens out of JavaScript entirely.
 
-## Zero runtime dependencies
-Uses only `fetch` + Web Crypto (`crypto.subtle`), available in browsers and
-Node ≥ 18. RS256 throughout (auth's signing algorithm).
+## Quality
 
-## Install & build
+- **100% unit test coverage** (lines / statements / functions) via `vitest`,
+  including the security rejection paths (tampered signatures, `alg:none`,
+  expired, wrong audience/issuer, CSRF state, nonce replay).
+- **Zero runtime dependencies** — only `fetch` + Web Crypto (`crypto.subtle`),
+  available in browsers and Node ≥ 18. RS256 throughout.
+- Ships **dual ESM + CJS** with type declarations and subpath exports.
 
 ```bash
-npm install @maintainerd/sdk
+npm run typecheck   # tsc --noEmit
+npm run test:cov    # vitest + coverage
+npm run build       # tsup → dist/ (esm + cjs + d.ts)
 ```
 
-Ships dual ESM + CJS with type declarations and subpath exports. Build locally:
-`npm run build` (tsup) · typecheck: `npm run typecheck`.
+## Documentation
 
-License: Apache-2.0.
+Full developer guides are in [`docs/`](./docs) — getting started, browser auth
+(both modes), backend/M2M auth, token verification & introspection, the API
+client, the configuration reference, and the security model.
+
+## License
+
+Apache-2.0.

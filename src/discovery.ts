@@ -13,6 +13,7 @@ export interface OidcProvider {
 }
 
 export async function discover(issuer: string, fetchFn: typeof fetch = fetch): Promise<OidcProvider> {
+  if (!issuer || issuer.trim() === '') throw new Error('maintainerd: issuer is required')
   const url = issuer.replace(/\/+$/, '') + '/.well-known/openid-configuration'
   const res = await fetchFn(url, { headers: { Accept: 'application/json' } })
   if (!res.ok) throw new Error(`maintainerd: OIDC discovery failed (${res.status}) for ${url}`)

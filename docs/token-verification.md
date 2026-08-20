@@ -1,0 +1,106 @@
+# Token verification
+
+If your service **receives** a maintainerd access token (from a browser app or
+another service), you must verify it before trusting a single claim. There are two
+ways: verify **locally** against the JWKS (fast, offline, recommended for every
+request) or ask auth **remotely** via introspection (authoritative for revocation).
+
+## Local verification — `TokenVerifier`
+
+`TokenVerifier` validates an RS256 JWT against auth's published JWKS and checks the
+standard claims. It caches the JWKS and rotates keys automatically on a `kid` miss.
+
+```ts
+import { TokenVerifier, discover } from '@maintainerd/sdk'
+
+const oidc = await discover(process.env.ISSUER!)
+
+const verifier = new TokenVerifier({
+  jwksUri: oidc.jwks_uri,
+  issuer: oidc.issuer,           // optional but recommended — rejects wrong iss
+  audience: process.env.MY_AUD,  // optional but recommended — rejects wrong aud
+  leewaySeconds: 60,             // optional clock-skew tolerance (default 60)
+})
+
+const result = await verifier.verify(bearerToken)
+// result: { subject, tenant, scopes, claims }
+```
+
+### What it returns
+
+| Field | Type | Source |
+|-------|------|--------|
+| `subject` | `string` | the `sub` claim (the user or service id) |
+| `tenant` | `string \| undefined` | the `tenant` claim (multi-tenant isolation) |
+| `scopes` | `string[]` | the `scope` claim, space-split |
+| `claims` | `object` | the full decoded payload |
+
+### What it enforces (and rejects)
+
+- **RS256 only.** Any other `alg` — including `none` and the HS family — is rejected
+  outright. This closes the classic algorithm-confusion attack.
+- **Signature.** Verified against the matching JWKS key (by `kid`). A tampered
+  payload fails. If no key matches the `kid`, it refreshes the JWKS once, then throws.
+- **Expiry / not-before.** `exp` and `nbf` are checked with `leewaySeconds` tolerance.
+- **Issuer / audience.** If you configured `issuer` / `audience`, a mismatch throws.
+  `aud` may be a string or an array.
+- **Malformed input.** A non-three-part JWT throws.
+
+Every failure throws; a resolved promise means the token is valid. Authorize on the
+returned scopes/tenant:
+
+```ts
+const { tenant, scopes } = await verifier.verify(token)
+if (tenant !== requestTenant) throw forbidden()
+if (!scopes.includes('core:write')) throw forbidden()
+```
+
+### Key rotation
+
+You construct **one** `TokenVerifier` and reuse it. It fetches the JWKS on first
+use, caches keys by `kid`, and — when a token arrives with an unknown `kid` (a
+rotation) — re-fetches once before failing. No restart needed when auth rotates keys.
+
+## Introspection & revocation
+
+### Introspect — RFC 7662
+
+Ask auth directly whether a token is active. This reflects **revocation** in real
+time (local verification can't — a JWT is valid until it expires). Use it for
+high-value operations or opaque tokens.
+
+```ts
+import { introspect, discover } from '@maintainerd/sdk'
+
+const oidc = await discover(process.env.ISSUER!)
+
+const info = await introspect(token, {
+  introspectionEndpoint: oidc.introspection_endpoint!,
+  clientId: process.env.CLIENT_ID!,
+  clientSecret: process.env.CLIENT_SECRET!,
+})
+if (!info.active) throw new Error('token revoked or expired')
+```
+
+The result is the introspection response — `{ active, sub, scope, exp, ... }`.
+
+> **Local vs remote:** verify **locally** on every request (cheap, offline); reach
+> for **introspection** when you must honor revocation immediately.
+
+### Revoke — RFC 7009
+
+Invalidate a token at auth (e.g. on logout for a confidential client).
+
+```ts
+import { revoke } from '@maintainerd/sdk'
+
+await revoke(refreshToken, 'refresh_token', {
+  revocationEndpoint: oidc.revocation_endpoint!,
+  clientId: process.env.CLIENT_ID!,
+  clientSecret: process.env.CLIENT_SECRET!,
+})
+```
+
+`tokenTypeHint` is `'access_token'` or `'refresh_token'`.
+
+Next: [api-client](./api-client.md) · [security](./security.md)
