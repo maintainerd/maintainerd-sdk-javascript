@@ -1,5 +1,5 @@
 {
-  "name": "@maintainerd/sdk",
+  "name": "@maintainerd/maintainerd-sdk-javascript",
   "version": "0.1.0",
   "description": "Isomorphic JavaScript/TypeScript SDK for maintainerd — auth (OAuth2 login, M2M credentials, token verification) and API access. Works in browsers and Node.js; framework-agnostic (no React).",
   "license": "Apache-2.0",

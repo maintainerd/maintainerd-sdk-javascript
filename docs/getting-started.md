@@ -3,8 +3,8 @@
 ## Install
 
 ```bash
-npm install @maintainerd/sdk
-# or: pnpm add @maintainerd/sdk / yarn add @maintainerd/sdk
+npm install @maintainerd/maintainerd-sdk-javascript
+# or: pnpm add @maintainerd/maintainerd-sdk-javascript / yarn add @maintainerd/maintainerd-sdk-javascript
 ```
 
 ## The two entry points
@@ -18,17 +18,17 @@ import {
   clientCredentials, privateKeyJwt, staticToken, anonymous,
   TokenVerifier, introspect, revoke, discover, ApiClient,
   memoryTokenStore,
-} from '@maintainerd/sdk'
+} from '@maintainerd/maintainerd-sdk-javascript'
 
 // Browser-only — interactive login (needs window + sessionStorage).
-import { OAuthClient, sessionTokenStore } from '@maintainerd/sdk/browser'
+import { OAuthClient, sessionTokenStore } from '@maintainerd/maintainerd-sdk-javascript/browser'
 ```
 
-`@maintainerd/sdk/browser` re-exports everything in the core, so in a browser app
+`@maintainerd/maintainerd-sdk-javascript/browser` re-exports everything in the core, so in a browser app
 you can import solely from `/browser` if you prefer.
 
 > **Rule of thumb:** if the code runs in the browser tab, use `/browser`. If it runs
-> on a server, use the bare `@maintainerd/sdk`.
+> on a server, use the bare `@maintainerd/maintainerd-sdk-javascript`.
 
 ## What you need from maintainerd
 
@@ -46,7 +46,7 @@ For backend M2M you also hold a **private key** (PKCS#8 PEM) or a **client secre
 ## First login (browser)
 
 ```ts
-import { OAuthClient } from '@maintainerd/sdk/browser'
+import { OAuthClient } from '@maintainerd/maintainerd-sdk-javascript/browser'
 
 export const auth = new OAuthClient({
   issuer: import.meta.env.VITE_ISSUER,
@@ -76,7 +76,7 @@ for refresh, logout, userinfo, and the cookie delivery mode.
 ## First verified request (backend)
 
 ```ts
-import { TokenVerifier, discover } from '@maintainerd/sdk'
+import { TokenVerifier, discover } from '@maintainerd/maintainerd-sdk-javascript'
 
 const oidc = await discover(process.env.ISSUER!)
 const verifier = new TokenVerifier({

@@ -11,7 +11,7 @@ request) or ask auth **remotely** via introspection (authoritative for revocatio
 standard claims. It caches the JWKS and rotates keys automatically on a `kid` miss.
 
 ```ts
-import { TokenVerifier, discover } from '@maintainerd/sdk'
+import { TokenVerifier, discover } from '@maintainerd/maintainerd-sdk-javascript'
 
 const oidc = await discover(process.env.ISSUER!)
 
@@ -70,7 +70,7 @@ time (local verification can't — a JWT is valid until it expires). Use it for
 high-value operations or opaque tokens.
 
 ```ts
-import { introspect, discover } from '@maintainerd/sdk'
+import { introspect, discover } from '@maintainerd/maintainerd-sdk-javascript'
 
 const oidc = await discover(process.env.ISSUER!)
 
@@ -92,7 +92,7 @@ The result is the introspection response — `{ active, sub, scope, exp, ... }`.
 Invalidate a token at auth (e.g. on logout for a confidential client).
 
 ```ts
-import { revoke } from '@maintainerd/sdk'
+import { revoke } from '@maintainerd/maintainerd-sdk-javascript'
 
 await revoke(refreshToken, 'refresh_token', {
   revocationEndpoint: oidc.revocation_endpoint!,

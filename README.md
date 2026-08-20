@@ -1,4 +1,4 @@
-# @maintainerd/sdk
+# @maintainerd/maintainerd-sdk-javascript
 
 > The official JavaScript/TypeScript SDK for **maintainerd** — OAuth2/OIDC login,
 > machine-to-machine credentials, token verification, and API access.
@@ -8,7 +8,7 @@
 Write your auth once and reuse it across every app that talks to maintainerd.
 
 ```bash
-npm install @maintainerd/sdk
+npm install @maintainerd/maintainerd-sdk-javascript
 ```
 
 ## Features
@@ -33,15 +33,15 @@ isomorphic. So the package is split so Node never imports browser globals:
 
 | Import | Runs in | Contains |
 |--------|---------|----------|
-| `@maintainerd/sdk` | **browser + Node** | `clientCredentials`, `privateKeyJwt`, `staticToken`, `TokenVerifier`, `introspect`, `revoke`, `discover`, `ApiClient` |
-| `@maintainerd/sdk/browser` | **browser only** | `OAuthClient` (interactive login), `sessionTokenStore` — plus a re-export of the core |
+| `@maintainerd/maintainerd-sdk-javascript` | **browser + Node** | `clientCredentials`, `privateKeyJwt`, `staticToken`, `TokenVerifier`, `introspect`, `revoke`, `discover`, `ApiClient` |
+| `@maintainerd/maintainerd-sdk-javascript/browser` | **browser only** | `OAuthClient` (interactive login), `sessionTokenStore` — plus a re-export of the core |
 
 ## Quick start
 
 ### Frontend — sign a user in
 
 ```ts
-import { OAuthClient, ApiClient } from '@maintainerd/sdk/browser'
+import { OAuthClient, ApiClient } from '@maintainerd/maintainerd-sdk-javascript/browser'
 
 const auth = new OAuthClient({
   issuer: 'https://identity.auth.maintainerd.local',   // OIDC issuer
@@ -64,7 +64,7 @@ const tenants = await api.get('/tenants')
 ### Backend (Node) — authenticate as a service + verify tokens
 
 ```ts
-import { privateKeyJwt, TokenVerifier, ApiClient, discover } from '@maintainerd/sdk'
+import { privateKeyJwt, TokenVerifier, ApiClient, discover } from '@maintainerd/maintainerd-sdk-javascript'
 
 const oidc = await discover('https://identity.auth.maintainerd.local')
 

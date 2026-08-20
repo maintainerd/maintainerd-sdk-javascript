@@ -1,6 +1,6 @@
 # Browser authentication
 
-`OAuthClient` (from `@maintainerd/sdk/browser`) implements the OAuth2
+`OAuthClient` (from `@maintainerd/maintainerd-sdk-javascript/browser`) implements the OAuth2
 **authorization-code flow with PKCE** against the maintainerd identity app. It
 handles the redirect dance, CSRF/replay protection, token storage, refresh,
 userinfo, and logout for you.
@@ -30,7 +30,7 @@ userinfo, and logout for you.
 ## Construct the client
 
 ```ts
-import { OAuthClient } from '@maintainerd/sdk/browser'
+import { OAuthClient } from '@maintainerd/maintainerd-sdk-javascript/browser'
 
 export const auth = new OAuthClient({
   issuer: 'https://identity.auth.maintainerd.local',
@@ -76,7 +76,7 @@ route differently: `auth.handleCallback(myUrl)`.
 ## Calling your API
 
 ```ts
-import { ApiClient } from '@maintainerd/sdk/browser'
+import { ApiClient } from '@maintainerd/maintainerd-sdk-javascript/browser'
 
 const api = new ApiClient({
   baseUrl: '/api/v1',
@@ -143,8 +143,8 @@ In cookie mode:
 By default tokens live in `sessionStorage` (cleared when the tab closes). Override:
 
 ```ts
-import { OAuthClient, sessionTokenStore } from '@maintainerd/sdk/browser'
-import { memoryTokenStore } from '@maintainerd/sdk'
+import { OAuthClient, sessionTokenStore } from '@maintainerd/maintainerd-sdk-javascript/browser'
+import { memoryTokenStore } from '@maintainerd/maintainerd-sdk-javascript'
 
 new OAuthClient({ /* ... */, store: memoryTokenStore() })      // in-memory (lost on reload)
 new OAuthClient({ /* ... */, store: sessionTokenStore('my.k') }) // custom key

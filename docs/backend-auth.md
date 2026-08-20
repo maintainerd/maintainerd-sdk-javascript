@@ -14,7 +14,7 @@ a short-lived JWT assertion and exchanges it for an access token. No shared secr
 ever crosses the wire.
 
 ```ts
-import { privateKeyJwt, discover } from '@maintainerd/sdk'
+import { privateKeyJwt, discover } from '@maintainerd/maintainerd-sdk-javascript'
 
 const oidc = await discover(process.env.ISSUER!)
 
@@ -38,7 +38,7 @@ The classic client-id + client-secret grant. Simpler to set up, but the secret i
 bearer credential you must protect.
 
 ```ts
-import { clientCredentials, discover } from '@maintainerd/sdk'
+import { clientCredentials, discover } from '@maintainerd/maintainerd-sdk-javascript'
 
 const oidc = await discover(process.env.ISSUER!)
 
@@ -54,7 +54,7 @@ const creds = clientCredentials({
 ## Other credential sources
 
 ```ts
-import { staticToken, anonymous } from '@maintainerd/sdk'
+import { staticToken, anonymous } from '@maintainerd/maintainerd-sdk-javascript'
 
 staticToken('eyJhbGciOi...') // wrap a token you already have (tests, fixed API keys)
 anonymous                    // token() → null; for unauthenticated calls
@@ -65,7 +65,7 @@ anonymous                    // token() → null; for unauthenticated calls
 Any `Credentials` plugs straight into `ApiClient.getToken`:
 
 ```ts
-import { ApiClient } from '@maintainerd/sdk'
+import { ApiClient } from '@maintainerd/maintainerd-sdk-javascript'
 
 const api = new ApiClient({
   baseUrl: 'https://core.maintainerd.local/api/v1',
@@ -83,7 +83,7 @@ nears expiry — no per-request round-trip to auth.
 It is just an object with a `token()` method:
 
 ```ts
-import type { Credentials } from '@maintainerd/sdk'
+import type { Credentials } from '@maintainerd/maintainerd-sdk-javascript'
 
 const fromVault: Credentials = {
   async token() {

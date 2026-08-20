@@ -1,0 +1,52 @@
+name: Publish to npm
+
+# Tag-driven release, same model as the Docker Hub release on maintainerd-auth:
+# push a tag `vX.Y.Z` and CI publishes exactly that version to npm. The git tag
+# is the single source of truth for the version — package.json's committed
+# version is only a placeholder.
+#
+# NOTE on "moving a tag": npm versions are IMMUTABLE (unlike Docker tags). Once
+# `X.Y.Z` is published it cannot be overwritten by re-pointing the tag — npm
+# rejects a duplicate publish. To ship a change, cut a NEW version tag
+# (v0.1.0 -> v0.1.1). See the repo README / the PR description for the override
+# path (unpublish+republish) if you truly need Docker-like mutable tags.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  id-token: write          # required for npm provenance (--provenance)
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: 'https://registry.npmjs.org'
+
+      # Strip the leading `v` (v0.1.0 -> 0.1.0) and stamp it into package.json so
+      # the published npm version always equals the pushed git tag.
+      - name: Derive version from tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "Publishing $VERSION from tag $GITHUB_REF_NAME"
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+
+      - run: npm ci
+
+      # Quality gate — never publish a broken build.
+      - run: npm run typecheck
+      - run: npm test
+
+      # publishConfig.access=public + provenance (verified badge on npm).
+      - name: Publish to npm
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

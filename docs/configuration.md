@@ -6,7 +6,7 @@ tracing, or non-standard runtimes; it defaults to the global `fetch`.
 
 ## `OAuthClient` — `OAuthConfig`
 
-`import { OAuthClient } from '@maintainerd/sdk/browser'`
+`import { OAuthClient } from '@maintainerd/maintainerd-sdk-javascript/browser'`
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -26,7 +26,7 @@ an empty value throws immediately.
 
 ## `ApiClient` — `ApiClientConfig`
 
-`import { ApiClient } from '@maintainerd/sdk'`
+`import { ApiClient } from '@maintainerd/maintainerd-sdk-javascript'`
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -38,7 +38,7 @@ an empty value throws immediately.
 
 ## `TokenVerifier` — `VerifyConfig`
 
-`import { TokenVerifier } from '@maintainerd/sdk'`
+`import { TokenVerifier } from '@maintainerd/maintainerd-sdk-javascript'`
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|

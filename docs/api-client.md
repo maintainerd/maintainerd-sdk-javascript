@@ -8,7 +8,7 @@ you can skip it and just call `getToken()` yourself.
 ## Construct
 
 ```ts
-import { ApiClient } from '@maintainerd/sdk'
+import { ApiClient } from '@maintainerd/maintainerd-sdk-javascript'
 
 const api = new ApiClient({
   baseUrl: 'https://core.maintainerd.local/api/v1',

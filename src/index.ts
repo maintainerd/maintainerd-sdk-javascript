@@ -1,4 +1,4 @@
-// @maintainerd/sdk — the ISOMORPHIC core. Works in browsers AND Node.js.
+// @maintainerd/maintainerd-sdk-javascript — the ISOMORPHIC core. Works in browsers AND Node.js.
 // No browser-only globals (window / sessionStorage) are touched here.
 //
 // - credentials: M2M auth (clientCredentials, privateKeyJwt) + staticToken
@@ -7,7 +7,7 @@
 // - apiClient:   fetch wrapper that attaches the token
 //
 // The interactive browser login (OAuth2 + PKCE + redirects) lives in the
-// browser-only entry: `@maintainerd/sdk/browser`.
+// browser-only entry: `@maintainerd/maintainerd-sdk-javascript/browser`.
 
 export * from './credentials.js'
 export * from './discovery.js'

@@ -1,4 +1,4 @@
-# @maintainerd/sdk — Developer Documentation
+# @maintainerd/maintainerd-sdk-javascript — Developer Documentation
 
 The official JavaScript/TypeScript SDK for **maintainerd**. Use it from a browser
 SPA, a Node.js backend, or any other JavaScript runtime (Deno, Bun, edge/workers)

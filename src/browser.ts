@@ -1,6 +1,6 @@
-// @maintainerd/sdk/browser — the interactive OAuth2 login flow. BROWSER ONLY:
+// @maintainerd/maintainerd-sdk-javascript/browser — the interactive OAuth2 login flow. BROWSER ONLY:
 // it uses window (redirects) and sessionStorage. Import this entry in a frontend;
-// import the main entry (`@maintainerd/sdk`) in Node or in isomorphic code.
+// import the main entry (`@maintainerd/maintainerd-sdk-javascript`) in Node or in isomorphic code.
 //
 // Re-exports the isomorphic core too, so a frontend can get login + api client +
 // verification from a single import.
