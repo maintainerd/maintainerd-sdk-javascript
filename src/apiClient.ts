@@ -1,15 +1,15 @@
-// A thin fetch wrapper that attaches the OAuth access token to every call and
-// surfaces 401s — so a frontend never re-implements auth-header plumbing.
-
-import type { OAuthClient } from './oauth.js'
+// A thin fetch wrapper that attaches a bearer token to every call and surfaces
+// 401s. Isomorphic: the token comes from a generic `getToken` provider, so it
+// works with the browser OAuthClient (getAccessToken) OR a Node backend's M2M
+// Credentials (token). No auth logic is re-implemented per app.
 
 export interface ApiClientConfig {
   /** API origin, e.g. https://console.maintainerd.local/api/v1 */
   baseUrl: string
-  /** The OAuth client that mints/refreshes access tokens. */
-  auth: OAuthClient
+  /** Supplies the access token (browser: OAuthClient.getAccessToken; Node: Credentials.token). */
+  getToken?: () => Promise<string | null>
   fetch?: typeof fetch
-  /** Called when the API returns 401 (e.g. to trigger re-login). */
+  /** Called when the API returns 401. */
   onUnauthorized?: () => void
 }
 
@@ -17,9 +17,9 @@ export class ApiClient {
   constructor(private cfg: ApiClientConfig) {}
 
   async request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const token = await this.cfg.auth.getAccessToken()
     const headers = new Headers(init.headers)
     headers.set('Accept', 'application/json')
+    const token = this.cfg.getToken ? await this.cfg.getToken() : null
     if (token) headers.set('Authorization', `Bearer ${token}`)
 
     const base = this.cfg.baseUrl.replace(/\/+$/, '')

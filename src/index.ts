@@ -1,8 +1,17 @@
-// @maintainerd/sdk — the JavaScript/TypeScript client SDK.
-// Auth is written ONCE here and shared across every maintainerd frontend.
+// @maintainerd/sdk — the ISOMORPHIC core. Works in browsers AND Node.js.
+// No browser-only globals (window / sessionStorage) are touched here.
+//
+// - credentials: M2M auth (clientCredentials, privateKeyJwt) + staticToken
+// - verify:      validate maintainerd tokens against the JWKS (resource server)
+// - discovery:   resolve auth's OIDC endpoints from its issuer
+// - apiClient:   fetch wrapper that attaches the token
+//
+// The interactive browser login (OAuth2 + PKCE + redirects) lives in the
+// browser-only entry: `@maintainerd/sdk/browser`.
 
-export * from './pkce.js'
+export * from './credentials.js'
 export * from './discovery.js'
-export * from './storage.js'
-export * from './oauth.js'
+export * from './verify.js'
 export * from './apiClient.js'
+export type { TokenSet, TokenStore } from './storage.js'
+export { memoryTokenStore } from './storage.js'

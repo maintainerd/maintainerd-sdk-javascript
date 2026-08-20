@@ -1,73 +1,82 @@
-# @maintainerd/sdk (JavaScript / TypeScript)
+# @maintainerd/sdk
 
-> The client SDK for maintainerd **frontends** — OAuth2 login, token handling,
-> and API access, written **once** so no console rewrites auth.
+> The **isomorphic** JavaScript/TypeScript SDK for maintainerd — auth (OAuth2
+> login, M2M credentials, token verification) and API access. Works in **both**
+> browsers and **Node.js**, and is **framework-agnostic** (pure JS — no React,
+> no hooks). Auth is written once here so no app rewrites it.
 
-This is the browser counterpart to the Go [`maintainerd-sdk`](https://github.com/maintainerd/maintainerd-sdk):
-same job (**call** maintainerd + verify identity), different runtime.
+The browser counterpart to the Go [`maintainerd-sdk`](https://github.com/maintainerd/maintainerd-sdk):
+same job (**call** maintainerd + verify identity), for the JS runtime.
 
 ## Do you need a "kit" for the frontend too?
 
-**No.** The Go **kit** is a *service* framework (config, logging, HTTP/gRPC
-server bootstrap, the auth PEP) — things a **backend service** needs. Frontends
-aren't services; they're SPAs. The "repeating auth stuff" on the web is
-**client-side OAuth** (login redirect, PKCE, token storage/refresh, attaching the
-token, route guards) — and that is exactly what a *client SDK* provides. So one
-package, this one, covers it.
+**No.** The Go **kit** is a *service* framework (config, logging, server, PEP) —
+backend concerns. A frontend's repeating auth is **client-side OAuth**, which is
+the SDK's job. And by staying **framework-agnostic** (no React hooks, no
+Vue/Svelte specifics), this one package works with any framework. A shared **UI /
+design-system** library would be a separate concern (a `maintainerd-ui` repo),
+not an auth kit.
 
-The only thing a "frontend kit" would ever be is a shared **UI / design-system**
-component library (buttons, forms, layout) — a completely separate concern from
-auth, and optional. Keep auth here in the SDK; if shared UI becomes worth it,
-that's a different repo (e.g. `maintainerd-ui`), not an auth kit.
+## Two entry points (that's how it's isomorphic)
 
-## What it provides
+| Import | Runs in | Contains |
+|--------|---------|----------|
+| `@maintainerd/sdk` | **browser + Node** | `clientCredentials`, `privateKeyJwt`, `staticToken` (M2M auth), `TokenVerifier` (JWKS), `discover`, `ApiClient` |
+| `@maintainerd/sdk/browser` | **browser only** | `OAuthClient` (interactive login: PKCE + redirects), `sessionTokenStore` — plus a re-export of the core |
 
-| Area | Export | What it does |
-|------|--------|--------------|
-| Login | `OAuthClient` | `authorization_code` + PKCE against the identity app: `login()`, `handleCallback()`, `getAccessToken()` (transparent refresh), `logout()`, `isAuthenticated()`, `getIdClaims()`. |
-| Discovery | `discover()` | Resolves the identity app's OIDC endpoints from its issuer. |
-| Tokens | `TokenStore`, `sessionTokenStore`, `memoryTokenStore` | Pluggable token persistence. |
-| PKCE | `randomString`, `codeChallengeS256` | RFC 7636 helpers (Web Crypto, no deps). |
-| API | `ApiClient` | Fetch wrapper that attaches the access token and surfaces 401s. |
+The isomorphic core touches no browser globals; the interactive login (which
+needs `window` + `sessionStorage`) is isolated in `/browser`, so importing the
+core in Node never breaks.
 
-Zero runtime dependencies — Web Crypto + `fetch`.
-
-## Usage
+## Frontend — log a user in (browser)
 
 ```ts
-import { OAuthClient, ApiClient } from '@maintainerd/sdk'
+import { OAuthClient, ApiClient } from '@maintainerd/sdk/browser'
 
 const auth = new OAuthClient({
   issuer: 'https://identity.auth.maintainerd.local',   // OIDC issuer
   clientId: CONSOLE_OAUTH_CLIENT_ID,                    // console_oauth_client_id from core setup
   redirectUri: 'https://console.maintainerd.local/auth/callback',
-  audience: 'https://core.maintainerd.local',           // core's API audience
-  scopes: ['openid', 'profile', 'email'],
+  audience: 'https://core.maintainerd.local',           // the API audience
 })
+// not signed in?  → auth.login();  on /auth/callback → await auth.handleCallback()
 
-// gate: if not authenticated → auth.login(); on /auth/callback → auth.handleCallback()
-const api = new ApiClient({
-  baseUrl: 'https://console.maintainerd.local/api/v1',
-  auth,
-  onUnauthorized: () => auth.login(),
-})
+const api = new ApiClient({ baseUrl: '/api/v1', getToken: () => auth.getAccessToken(), onUnauthorized: () => auth.login() })
 const tenants = await api.get('/tenants')
 ```
 
-The `clientId` and `audience` are exactly what **core setup** provisions and
-saves (`console_oauth_client_id`, the resource-API identifier) — the same
-handshake, from the browser side.
+## Backend — a Node service authenticating (M2M) + verifying tokens
 
-## Status
+```ts
+import { privateKeyJwt, TokenVerifier, ApiClient, discover } from '@maintainerd/sdk'
 
-- ✅ OAuth2 authorization_code + PKCE, discovery, token store/refresh, API client.
-- ⏳ Optional React adapter (`AuthProvider` + `useAuth` hook + route guard).
-- ⏳ Optional same-origin **cookie delivery** mode (matching auth's httpOnly
-  `X-Token-Delivery: cookie` when the SPA is served same-origin as the API).
-- ⏳ Typed clients for core's API surface (tenants/projects/…).
+const oidc = await discover('https://identity.auth.maintainerd.local')
 
-## Consumers
-Every maintainerd frontend (core console, and any future app) depends on this so
-auth logic isn't duplicated. Local dev: `npm link` or a workspace.
+// call another service AS this service (RFC 7523 private_key_jwt)
+const creds = privateKeyJwt({
+  tokenEndpoint: oidc.token_endpoint,
+  clientId: MY_CLIENT_ID,
+  privateKeyPkcs8Pem: MY_PRIVATE_KEY,   // PKCS#8 PEM
+  audience: 'https://core.maintainerd.local',
+})
+const api = new ApiClient({ baseUrl: CORE_API, getToken: () => creds.token() })
+
+// verify incoming tokens (this service as a resource server)
+const verifier = new TokenVerifier({ jwksUri: oidc.jwks_uri, issuer: oidc.issuer, audience: MY_AUDIENCE })
+const claims = await verifier.verify(bearerToken) // → { subject, tenant, scopes, claims }
+```
+
+## Zero runtime dependencies
+Uses only `fetch` + Web Crypto (`crypto.subtle`), available in browsers and
+Node ≥ 18. RS256 throughout (auth's signing algorithm).
+
+## Install & build
+
+```bash
+npm install @maintainerd/sdk
+```
+
+Ships dual ESM + CJS with type declarations and subpath exports. Build locally:
+`npm run build` (tsup) · typecheck: `npm run typecheck`.
 
 License: Apache-2.0.

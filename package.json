@@ -1,29 +1,60 @@
 {
   "name": "@maintainerd/sdk",
-  "version": "0.0.1",
-  "description": "JavaScript/TypeScript client SDK for maintainerd — OAuth2 login + token handling + API access, shared across every frontend so auth is written once.",
+  "version": "0.1.0",
+  "description": "Isomorphic JavaScript/TypeScript SDK for maintainerd — auth (OAuth2 login, M2M credentials, token verification) and API access. Works in browsers and Node.js; framework-agnostic (no React).",
   "license": "Apache-2.0",
+  "author": "maintainerd",
+  "homepage": "https://github.com/maintainerd/maintainerd-sdk-javascript",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/maintainerd/maintainerd-sdk-javascript.git"
+  },
+  "bugs": {
+    "url": "https://github.com/maintainerd/maintainerd-sdk-javascript/issues"
+  },
+  "keywords": [
+    "maintainerd",
+    "oauth2",
+    "oidc",
+    "pkce",
+    "auth",
+    "sdk",
+    "isomorphic",
+    "browser",
+    "node"
+  ],
   "type": "module",
-  "main": "./dist/index.js",
-  "module": "./dist/index.js",
-  "types": "./dist/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    }
-  },
-  "files": ["dist"],
   "sideEffects": false,
-  "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
-  },
   "engines": {
     "node": ">=18"
   },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "import": "./dist/browser.js",
+      "require": "./dist/browser.cjs"
+    }
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "README.md", "LICENSE"],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build"
+  },
   "devDependencies": {
+    "tsup": "^8.5.0",
     "typescript": "~5.9.3",
     "vitest": "^3.2.6"
   }

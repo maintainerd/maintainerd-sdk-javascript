@@ -1,10 +1,6 @@
-// PKCE (RFC 7636) helpers using the Web Crypto API — no dependencies.
+// PKCE (RFC 7636) helpers — Web Crypto, isomorphic (browser + Node >= 18).
 
-function base64UrlEncode(bytes: Uint8Array): string {
-  let s = ''
-  for (const b of bytes) s += String.fromCharCode(b)
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
+import { base64UrlEncode } from './base64url.js'
 
 /** A cryptographically-random URL-safe string (code verifier / state / nonce). */
 export function randomString(byteLength = 48): string {
@@ -15,7 +11,6 @@ export function randomString(byteLength = 48): string {
 
 /** The S256 code challenge for a verifier. */
 export async function codeChallengeS256(verifier: string): Promise<string> {
-  const data = new TextEncoder().encode(verifier)
-  const digest = await crypto.subtle.digest('SHA-256', data)
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
   return base64UrlEncode(new Uint8Array(digest))
 }
