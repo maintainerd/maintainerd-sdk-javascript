@@ -12,6 +12,8 @@ export interface VerifyConfig {
   issuer?: string
   /** Optional audience to enforce (the API identifier). */
   audience?: string
+  /** Allowed clock skew in seconds for exp/nbf (default 60). */
+  leewaySeconds?: number
   fetch?: typeof fetch
 }
 
@@ -48,8 +50,9 @@ export class TokenVerifier {
 
     const claims = JSON.parse(base64UrlDecodeToString(payloadB64)) as Record<string, unknown>
     const now = Math.floor(Date.now() / 1000)
-    if (typeof claims.exp === 'number' && now >= claims.exp) throw new Error('maintainerd: token expired')
-    if (typeof claims.nbf === 'number' && now < claims.nbf) throw new Error('maintainerd: token not yet valid')
+    const leeway = this.cfg.leewaySeconds ?? 60
+    if (typeof claims.exp === 'number' && now >= claims.exp + leeway) throw new Error('maintainerd: token expired')
+    if (typeof claims.nbf === 'number' && now + leeway < claims.nbf) throw new Error('maintainerd: token not yet valid')
     if (this.cfg.issuer && claims.iss !== this.cfg.issuer) throw new Error('maintainerd: issuer mismatch')
     if (this.cfg.audience && !audienceMatches(claims.aud, this.cfg.audience)) throw new Error('maintainerd: audience mismatch')
 

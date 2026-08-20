@@ -12,6 +12,7 @@
 export * from './credentials.js'
 export * from './discovery.js'
 export * from './verify.js'
+export * from './introspect.js'
 export * from './apiClient.js'
 export type { TokenSet, TokenStore } from './storage.js'
 export { memoryTokenStore } from './storage.js'

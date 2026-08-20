@@ -6,8 +6,16 @@
 export interface ApiClientConfig {
   /** API origin, e.g. https://console.maintainerd.local/api/v1 */
   baseUrl: string
-  /** Supplies the access token (browser: OAuthClient.getAccessToken; Node: Credentials.token). */
+  /**
+   * Supplies the access token for BEARER mode (browser: OAuthClient.getAccessToken;
+   * Node: Credentials.token). Omit in COOKIE mode.
+   */
   getToken?: () => Promise<string | null>
+  /**
+   * COOKIE mode: send httpOnly auth cookies with every request (`credentials:
+   * 'include'`) instead of an Authorization header. Use with tokenDelivery:'cookie'.
+   */
+  withCredentials?: boolean
   fetch?: typeof fetch
   /** Called when the API returns 401. */
   onUnauthorized?: () => void
@@ -19,11 +27,15 @@ export class ApiClient {
   async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers)
     headers.set('Accept', 'application/json')
-    const token = this.cfg.getToken ? await this.cfg.getToken() : null
-    if (token) headers.set('Authorization', `Bearer ${token}`)
+    if (this.cfg.getToken) {
+      const token = await this.cfg.getToken()
+      if (token) headers.set('Authorization', `Bearer ${token}`)
+    }
 
     const base = this.cfg.baseUrl.replace(/\/+$/, '')
-    const res = await (this.cfg.fetch ?? fetch)(base + path, { ...init, headers })
+    const reqInit: RequestInit = { ...init, headers }
+    if (this.cfg.withCredentials) reqInit.credentials = 'include'
+    const res = await (this.cfg.fetch ?? fetch)(base + path, reqInit)
 
     if (res.status === 401) {
       this.cfg.onUnauthorized?.()

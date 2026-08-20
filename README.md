@@ -66,6 +66,48 @@ const verifier = new TokenVerifier({ jwksUri: oidc.jwks_uri, issuer: oidc.issuer
 const claims = await verifier.verify(bearerToken) // → { subject, tenant, scopes, claims }
 ```
 
+## Two token-delivery modes (matching auth)
+
+Auth issues tokens two ways; the SDK does both, chosen per `OAuthClient`:
+
+- **`tokenDelivery: 'bearer'`** (default) — tokens come back in the response body;
+  the SDK stores them and attaches `Authorization: Bearer <token>`. Use
+  `ApiClient({ getToken })`.
+- **`tokenDelivery: 'cookie'`** — the SDK sends `X-Token-Delivery: cookie`; auth
+  sets httpOnly, Secure `__Host-access_token` / `__Host-id_token` /
+  `__Secure-refresh_token` cookies; the app never touches the tokens. Use
+  `ApiClient({ withCredentials: true })`. The most secure option for a
+  same-origin SPA — a script can't read an httpOnly cookie.
+
+```ts
+const auth = new OAuthClient({ /* … */, tokenDelivery: 'cookie' })
+const api  = new ApiClient({ baseUrl: '/api/v1', withCredentials: true, onUnauthorized: () => auth.login() })
+const me   = await auth.userInfo() // confirms the server-side (cookie) session
+```
+
+## Full OAuth surface for third-party apps
+
+- **Login**: `OAuthClient.login()` / `handleCallback()` — authorization_code + PKCE.
+- **Session**: `getAccessToken()`, `isAuthenticated()`, `userInfo()`, `logout()`.
+- **M2M** (backend): `clientCredentials`, `privateKeyJwt`.
+- **Verify**: `TokenVerifier` (local JWKS) — or `introspect()` (RFC 7662) to ask auth.
+- **Revoke**: `revoke()` (RFC 7009).
+- **Discovery**: `discover()`.
+
+## Security
+
+Written to the same bar as maintainerd-auth:
+
+- **PKCE** (S256) on every login; **`state`** for CSRF (constant-time compared);
+  **`nonce`** + full **id_token verification** (signature via JWKS + `iss`/`aud`/
+  `exp`/`nonce`) in bearer mode.
+- **`TokenVerifier`** is **RS256-only** (rejects `alg: none` / HS-family — no alg
+  confusion), verifies signature, `exp`/`nbf` (with clock-skew leeway), `iss`,
+  and `aud` (string or array). Rotates keys on a `kid` miss.
+- httpOnly cookie mode keeps tokens out of JS entirely.
+- Covered by tests (`vitest`): PKCE vectors, verifier rejection paths, CSRF, and
+  the cookie-mode contract.
+
 ## Zero runtime dependencies
 Uses only `fetch` + Web Crypto (`crypto.subtle`), available in browsers and
 Node ≥ 18. RS256 throughout (auth's signing algorithm).

@@ -8,6 +8,8 @@ export interface OidcProvider {
   jwks_uri: string
   userinfo_endpoint?: string
   end_session_endpoint?: string
+  introspection_endpoint?: string
+  revocation_endpoint?: string
 }
 
 export async function discover(issuer: string, fetchFn: typeof fetch = fetch): Promise<OidcProvider> {

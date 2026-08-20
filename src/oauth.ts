@@ -1,10 +1,25 @@
-// OAuthClient — the maintainerd browser login, written once. A public SPA
-// (authorization_code + PKCE + refresh_token) against the identity app's OIDC
-// endpoints, using the console client that setup registered in auth.
+// OAuthClient — the maintainerd browser login, written once and hardened. A
+// public SPA (authorization_code + PKCE + refresh) against the identity app's
+// OIDC endpoints, using the console client that setup registered in auth.
+//
+// Supports BOTH token-delivery modes auth offers:
+//   - 'bearer' (default): tokens are returned in the response body; the app
+//     stores them and attaches `Authorization: Bearer <token>`.
+//   - 'cookie': the app sends `X-Token-Delivery: cookie`; auth sets httpOnly,
+//     Secure `__Host-*` cookies; the app never sees the tokens and calls the API
+//     with credentials included. The most secure option for a same-origin SPA.
+//
+// Security: PKCE (S256), `state` (CSRF), and `nonce` + full id_token
+// verification (signature via JWKS + iss/aud/exp/nonce) in bearer mode.
 
 import { discover, type OidcProvider } from './discovery.js'
 import { randomString, codeChallengeS256 } from './pkce.js'
+import { requestToken } from './http.js'
+import { base64UrlDecodeToString } from './base64url.js'
+import { TokenVerifier } from './verify.js'
 import { sessionTokenStore, type TokenSet, type TokenStore } from './storage.js'
+
+export type TokenDelivery = 'bearer' | 'cookie'
 
 export interface OAuthConfig {
   /** The identity app's OIDC issuer (endpoints are discovered from it). */
@@ -13,13 +28,20 @@ export interface OAuthConfig {
   clientId: string
   /** This app's callback URL (must match a registered redirect_uri). */
   redirectUri: string
-  /** Scopes to request (defaults to `openid profile email`). */
+  /** Scopes to request (defaults to `openid profile email offline_access`). */
   scopes?: string[]
   /** The API audience tokens should be minted for (e.g. core's API identifier). */
   audience?: string
   /** Where to send the browser after logout. */
   postLogoutRedirectUri?: string
-  /** Token persistence (defaults to sessionStorage). */
+  /**
+   * How auth delivers tokens: 'bearer' (default, token in body) or 'cookie'
+   * (httpOnly `__Host-*` cookies; the app never touches the tokens).
+   */
+  tokenDelivery?: TokenDelivery
+  /** Verify the id_token signature + claims in bearer mode (default true). */
+  verifyIdToken?: boolean
+  /** Token persistence for bearer mode (defaults to sessionStorage). */
   store?: TokenStore
   /** Injectable fetch (tests / non-browser). */
   fetch?: typeof fetch
@@ -29,21 +51,25 @@ const TX_KEY = 'maintainerd.oauth.tx'
 
 interface Transaction {
   state: string
+  nonce: string
   verifier: string
   returnTo: string
 }
 
 export class OAuthClient {
-  private cfg: Required<Pick<OAuthConfig, 'issuer' | 'clientId' | 'redirectUri'>> & OAuthConfig
+  private cfg: OAuthConfig
+  private delivery: TokenDelivery
   private store: TokenStore
   private fetchFn: typeof fetch
   private provider?: OidcProvider
+  private verifier?: TokenVerifier
 
   constructor(config: OAuthConfig) {
     if (!config.issuer || !config.clientId || !config.redirectUri) {
       throw new Error('maintainerd: OAuthClient requires issuer, clientId and redirectUri')
     }
     this.cfg = config
+    this.delivery = config.tokenDelivery ?? 'bearer'
     this.store = config.store ?? sessionTokenStore()
     this.fetchFn = config.fetch ?? fetch
   }
@@ -53,20 +79,22 @@ export class OAuthClient {
     return this.provider
   }
 
-  /** Begin login: stash a PKCE transaction and redirect to the authorize endpoint. */
+  /** Begin login: stash a PKCE/nonce transaction and redirect to /authorize. */
   async login(returnTo: string = window.location.pathname + window.location.search): Promise<void> {
     const p = await this.oidc()
     const verifier = randomString()
     const state = randomString(16)
-    const tx: Transaction = { state, verifier, returnTo }
+    const nonce = randomString(16)
+    const tx: Transaction = { state, nonce, verifier, returnTo }
     sessionStorage.setItem(TX_KEY, JSON.stringify(tx))
 
     const params = new URLSearchParams({
       response_type: 'code',
       client_id: this.cfg.clientId,
       redirect_uri: this.cfg.redirectUri,
-      scope: (this.cfg.scopes ?? ['openid', 'profile', 'email']).join(' '),
+      scope: (this.cfg.scopes ?? ['openid', 'profile', 'email', 'offline_access']).join(' '),
       state,
+      nonce,
       code_challenge: await codeChallengeS256(verifier),
       code_challenge_method: 'S256',
     })
@@ -75,8 +103,10 @@ export class OAuthClient {
   }
 
   /**
-   * Complete login on the callback route. Validates state, exchanges the code
-   * (with the PKCE verifier) for tokens, stores them, and returns where to go.
+   * Complete login on the callback route: validate state, exchange the code
+   * (with the PKCE verifier), and — in bearer mode — verify the id_token
+   * (signature + iss/aud/exp + nonce) before storing tokens. In cookie mode auth
+   * set the httpOnly cookies and verified server-side; nothing is stored here.
    */
   async handleCallback(currentUrl: string = window.location.href): Promise<{ returnTo: string }> {
     const url = new URL(currentUrl)
@@ -90,7 +120,7 @@ export class OAuthClient {
     if (!raw) throw new Error('maintainerd: no pending login transaction')
     const tx = JSON.parse(raw) as Transaction
     sessionStorage.removeItem(TX_KEY)
-    if (tx.state !== state) throw new Error('maintainerd: state mismatch (possible CSRF)')
+    if (!timingSafeEqual(tx.state, state)) throw new Error('maintainerd: state mismatch (possible CSRF)')
 
     const p = await this.oidc()
     const body = new URLSearchParams({
@@ -100,12 +130,43 @@ export class OAuthClient {
       client_id: this.cfg.clientId,
       code_verifier: tx.verifier,
     })
-    this.store.set(await this.exchange(p.token_endpoint, body))
+
+    if (this.delivery === 'cookie') {
+      // Auth sets httpOnly __Host-* cookies; we never see the tokens.
+      const res = await this.fetchFn(p.token_endpoint, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json',
+          'X-Token-Delivery': 'cookie',
+        },
+        body: body.toString(),
+      })
+      if (!res.ok) throw new Error(`maintainerd: token exchange failed (${res.status})`)
+      return { returnTo: tx.returnTo || '/' }
+    }
+
+    const raw2 = await requestToken(p.token_endpoint, body, this.fetchFn)
+    const tokens: TokenSet = {
+      access_token: raw2.access_token,
+      token_type: raw2.token_type ?? 'Bearer',
+      expires_at: Date.now() + (raw2.expires_in ?? 300) * 1000,
+      refresh_token: raw2.refresh_token,
+      id_token: raw2.id_token,
+      scope: raw2.scope,
+    }
+    if ((this.cfg.verifyIdToken ?? true) && tokens.id_token) {
+      await this.verifyIdToken(tokens.id_token, tx.nonce)
+    }
+    this.store.set(tokens)
     return { returnTo: tx.returnTo || '/' }
   }
 
-  /** A valid access token, refreshing transparently when it's about to expire. */
+  /** A valid access token (bearer mode), refreshing transparently. In cookie
+   *  mode returns null — the browser sends the httpOnly cookie automatically. */
   async getAccessToken(): Promise<string | null> {
+    if (this.delivery === 'cookie') return null
     let tokens = this.store.get()
     if (!tokens) return null
     if (Date.now() < tokens.expires_at - 30_000) return tokens.access_token
@@ -114,27 +175,37 @@ export class OAuthClient {
     return tokens?.access_token ?? null
   }
 
+  /** True when a usable session exists (bearer mode; cookie mode can't read the
+   *  httpOnly cookie — use `userInfo()` to confirm the server session). */
   isAuthenticated(): boolean {
+    if (this.delivery === 'cookie') return false
     const t = this.store.get()
     return !!t && (Date.now() < t.expires_at || !!t.refresh_token)
   }
 
-  /** The id-token claims (unverified — for display; the API verifies the access token). */
-  getIdClaims(): Record<string, unknown> | null {
-    const t = this.store.get()
-    if (!t?.id_token) return null
-    try {
-      const payload = t.id_token.split('.')[1]
-      if (!payload) return null
-      return JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))) as Record<string, unknown>
-    } catch {
-      return null
+  /** OIDC userinfo — works in both modes (Bearer header, or cookie credentials).
+   *  Returns null on 401, i.e. not signed in. */
+  async userInfo(): Promise<Record<string, unknown> | null> {
+    const p = await this.oidc()
+    if (!p.userinfo_endpoint) return null
+    const headers: Record<string, string> = { Accept: 'application/json' }
+    const init: RequestInit = { headers }
+    if (this.delivery === 'cookie') {
+      init.credentials = 'include'
+    } else {
+      const token = await this.getAccessToken()
+      if (!token) return null
+      headers.Authorization = `Bearer ${token}`
     }
+    const res = await this.fetchFn(p.userinfo_endpoint, init)
+    if (res.status === 401) return null
+    if (!res.ok) throw new Error(`maintainerd: userinfo failed (${res.status})`)
+    return (await res.json()) as Record<string, unknown>
   }
 
   /** Clear the session and redirect to the identity end-session endpoint. */
   async logout(): Promise<void> {
-    const t = this.store.get()
+    const t = this.delivery === 'cookie' ? null : this.store.get()
     this.store.set(null)
     const p = await this.oidc()
     if (p.end_session_endpoint) {
@@ -155,7 +226,16 @@ export class OAuthClient {
       client_id: this.cfg.clientId,
     })
     try {
-      const tokens = await this.exchange(p.token_endpoint, body)
+      const raw = await requestToken(p.token_endpoint, body, this.fetchFn)
+      const tokens: TokenSet = {
+        access_token: raw.access_token,
+        token_type: raw.token_type ?? 'Bearer',
+        expires_at: Date.now() + (raw.expires_in ?? 300) * 1000,
+        // A rotated refresh token replaces the old one; keep the old if none returned.
+        refresh_token: raw.refresh_token ?? refreshToken,
+        id_token: raw.id_token,
+        scope: raw.scope,
+      }
       this.store.set(tokens)
       return tokens
     } catch {
@@ -164,32 +244,27 @@ export class OAuthClient {
     }
   }
 
-  private async exchange(tokenEndpoint: string, body: URLSearchParams): Promise<TokenSet> {
-    const res = await this.fetchFn(tokenEndpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-      body: body.toString(),
-    })
-    const data = (await res.json()) as {
-      access_token?: string
-      token_type?: string
-      expires_in?: number
-      refresh_token?: string
-      id_token?: string
-      scope?: string
-      error?: string
-      error_description?: string
+  private async verifyIdToken(idToken: string, nonce: string): Promise<void> {
+    const p = await this.oidc()
+    if (!this.verifier) {
+      this.verifier = new TokenVerifier({
+        jwksUri: p.jwks_uri,
+        issuer: p.issuer,
+        audience: this.cfg.clientId, // the id_token audience is the client
+        fetch: this.fetchFn,
+      })
     }
-    if (!res.ok || !data.access_token) {
-      throw new Error(`maintainerd: token exchange failed: ${data.error ?? res.status}${data.error_description ? ` (${data.error_description})` : ''}`)
-    }
-    return {
-      access_token: data.access_token,
-      token_type: data.token_type ?? 'Bearer',
-      expires_at: Date.now() + (data.expires_in ?? 300) * 1000,
-      refresh_token: data.refresh_token,
-      id_token: data.id_token,
-      scope: data.scope,
-    }
+    const verified = await this.verifier.verify(idToken)
+    const claimNonce = verified.claims.nonce
+    if (claimNonce !== nonce) throw new Error('maintainerd: id_token nonce mismatch (possible replay)')
   }
+}
+
+/** Constant-time-ish string compare for the CSRF `state` (avoids early-exit
+ *  timing leaks; both operands are our own random values so length is safe). */
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
 }
