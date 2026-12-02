@@ -44,7 +44,7 @@ isomorphic. So the package is split so Node never imports browser globals:
 import { OAuthClient, ApiClient } from '@maintainerd/maintainerd-sdk-javascript/browser'
 
 const auth = new OAuthClient({
-  issuer: 'https://identity.auth.maintainerd.local',   // OIDC issuer
+  issuer: 'https://identity-api.auth.maintainerd.local', // OIDC issuer = auth's APP_PUBLIC_HOSTNAME (API host)
   clientId: CONSOLE_OAUTH_CLIENT_ID,                    // from maintainerd setup
   redirectUri: 'https://console.maintainerd.local/auth/callback',
   audience: 'https://core.maintainerd.local',           // the API you'll call
@@ -66,7 +66,7 @@ const tenants = await api.get('/tenants')
 ```ts
 import { privateKeyJwt, TokenVerifier, ApiClient, discover } from '@maintainerd/maintainerd-sdk-javascript'
 
-const oidc = await discover('https://identity.auth.maintainerd.local')
+const oidc = await discover('https://identity-api.auth.maintainerd.local') // the issuer, not the login UI host
 
 const creds = privateKeyJwt({
   tokenEndpoint: oidc.token_endpoint,
@@ -77,7 +77,7 @@ const creds = privateKeyJwt({
 const api = new ApiClient({ baseUrl: CORE_API, getToken: () => creds.token() })
 
 const verifier = new TokenVerifier({ jwksUri: oidc.jwks_uri, issuer: oidc.issuer, audience: MY_AUDIENCE })
-const claims = await verifier.verify(bearerToken) // { subject, tenant, scopes, claims }
+const claims = await verifier.verify(bearerToken) // { subject, tenant (tenant_id), scopes, permissions, claims }
 ```
 
 ## Two token-delivery modes
@@ -95,9 +95,11 @@ const claims = await verifier.verify(bearerToken) // { subject, tenant, scopes, 
 - **PKCE** (S256) on every login; **`state`** for CSRF (constant-time compared);
   **`nonce`** + full **id_token verification** (JWKS signature + `iss`/`aud`/`exp`
   /`nonce`) in bearer mode.
-- **`TokenVerifier` is RS256-only** — rejects `alg: none` and HS-family tokens
-  (no algorithm-confusion), verifies the signature, `exp`/`nbf` (clock-skew
-  leeway), `iss`, and `aud` (string or array); rotates keys on a `kid` miss.
+- **`TokenVerifier` accepts RS256 and PS256 only** — rejects `alg: none` and HS-family tokens
+  (no algorithm-confusion), verifies the signature, a required `exp`, `nbf` (clock-skew
+  leeway), the required `iss` and `aud` (string or array), and that the token is an
+  access token (ID, refresh and logout tokens are refused). DPoP-bound tokens need
+  `verify(token, { proof, method, url })`. Rotates keys on a `kid` miss.
 - httpOnly cookie mode keeps tokens out of JavaScript entirely.
 
 ## Quality

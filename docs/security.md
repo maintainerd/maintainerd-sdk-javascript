@@ -21,12 +21,13 @@ enforces for you and what remains **your** responsibility.
 
 ### Token verification
 
-- **RS256 only — algorithm confusion is impossible.** `TokenVerifier` rejects any
-  `alg` other than RS256, including `none` and the HS family. An attacker cannot
+- **RS256/PS256 only — algorithm confusion is impossible.** `TokenVerifier` rejects any
+  `alg` other than RS256 or PS256, including `none` and the HS family. An attacker cannot
   downgrade a token to an unsigned or symmetric algorithm.
 - **Full signature + claim checks.** Signature against the JWKS key by `kid`;
-  `exp`/`nbf` with configurable clock-skew leeway; `iss` and `aud` when configured
-  (`aud` may be a string or array). Any failure throws — a resolved promise means valid.
+  a required `exp`, `exp`/`nbf` with configurable clock-skew leeway; the required `iss`
+  and `aud` (`aud` may be a string or array); access tokens only; DPoP-bound tokens
+  only with a valid proof. Any failure throws — a resolved promise means valid.
 - **Automatic key rotation.** On an unknown `kid` the JWKS is re-fetched once before
   failing, so key rotation at auth needs no redeploy on your side.
 
@@ -48,9 +49,9 @@ The SDK can't enforce these — you must:
   still check `scopes` and `tenant` against what the request is allowed to do:
 
   ```ts
-  const { tenant, scopes } = await verifier.verify(token)
-  if (tenant !== requestTenant) throw forbidden()      // tenant isolation
-  if (!scopes.includes('core:write')) throw forbidden() // least privilege
+  const { tenant, scopes, permissions } = await verifier.verify(token)
+  if (tenant !== requestTenantId) throw forbidden() // tenant isolation (tenant_id UUID)
+  if (!scopes.includes('core:write') && !permissions.includes('core:write')) throw forbidden() // least privilege
   ```
 
 - **Honor revocation where it matters.** Local verification trusts a JWT until it

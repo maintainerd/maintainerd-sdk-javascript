@@ -33,7 +33,7 @@ userinfo, and logout for you.
 import { OAuthClient } from '@maintainerd/maintainerd-sdk-javascript/browser'
 
 export const auth = new OAuthClient({
-  issuer: 'https://identity.auth.maintainerd.local',
+  issuer: 'https://identity-api.auth.maintainerd.local', // auth's APP_PUBLIC_HOSTNAME (API host), not the login UI host
   clientId: 'mtd_console_xxx',
   redirectUri: `${location.origin}/auth/callback`,
   scopes: ['openid', 'profile', 'email', 'core:read'], // optional

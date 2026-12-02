@@ -17,7 +17,14 @@ import { randomString, codeChallengeS256 } from './pkce.js'
 import { requestToken } from './http.js'
 import { base64UrlDecodeToString } from './base64url.js'
 import { TokenVerifier } from './verify.js'
-import { sessionTokenStore, type TokenSet, type TokenStore } from './storage.js'
+import {
+  sessionProfileStore,
+  sessionTokenStore,
+  type ProfileStore,
+  type TokenSet,
+  type TokenStore,
+} from './storage.js'
+import { normalizeAccountProfile, type AccountProfile } from './profile.js'
 
 export type TokenDelivery = 'bearer' | 'cookie'
 
@@ -43,6 +50,8 @@ export interface OAuthConfig {
   verifyIdToken?: boolean
   /** Token persistence for bearer mode (defaults to sessionStorage). */
   store?: TokenStore
+  /** Account display metadata persistence (defaults to sessionStorage). */
+  profileStore?: ProfileStore
   /** Injectable fetch (tests / non-browser). */
   fetch?: typeof fetch
 }
@@ -60,6 +69,7 @@ export class OAuthClient {
   private cfg: OAuthConfig
   private delivery: TokenDelivery
   private store: TokenStore
+  private profileStore: ProfileStore
   private fetchFn: typeof fetch
   private provider?: OidcProvider
   private verifier?: TokenVerifier
@@ -71,6 +81,7 @@ export class OAuthClient {
     this.cfg = config
     this.delivery = config.tokenDelivery ?? 'bearer'
     this.store = config.store ?? sessionTokenStore()
+    this.profileStore = config.profileStore ?? sessionProfileStore()
     this.fetchFn = config.fetch ?? fetch
   }
 
@@ -159,6 +170,7 @@ export class OAuthClient {
     if ((this.cfg.verifyIdToken ?? true) && tokens.id_token) {
       await this.verifyIdToken(tokens.id_token, tx.nonce)
     }
+    this.storeProfileFromIdToken(tokens.id_token)
     this.store.set(tokens)
     return { returnTo: tx.returnTo || '/' }
   }
@@ -183,6 +195,20 @@ export class OAuthClient {
     return !!t && (Date.now() < t.expires_at || !!t.refresh_token)
   }
 
+  getProfile(): AccountProfile | null {
+    return this.profileStore.get()
+  }
+
+  clearProfile(): void {
+    this.profileStore.set(null)
+  }
+
+  async profile(): Promise<AccountProfile | null> {
+    const raw = await this.userInfo()
+    if (!raw) return null
+    return normalizeAccountProfile(raw)
+  }
+
   /** OIDC userinfo — works in both modes (Bearer header, or cookie credentials).
    *  Returns null on 401, i.e. not signed in. */
   async userInfo(): Promise<Record<string, unknown> | null> {
@@ -200,13 +226,16 @@ export class OAuthClient {
     const res = await this.fetchFn(p.userinfo_endpoint, init)
     if (res.status === 401) return null
     if (!res.ok) throw new Error(`maintainerd: userinfo failed (${res.status})`)
-    return (await res.json()) as Record<string, unknown>
+    const raw = (await res.json()) as Record<string, unknown>
+    this.profileStore.set(normalizeAccountProfile(raw))
+    return raw
   }
 
   /** Clear the session and redirect to the identity end-session endpoint. */
   async logout(): Promise<void> {
     const t = this.delivery === 'cookie' ? null : this.store.get()
     this.store.set(null)
+    this.profileStore.set(null)
     const p = await this.oidc()
     if (p.end_session_endpoint) {
       const params = new URLSearchParams({ client_id: this.cfg.clientId })
@@ -236,15 +265,24 @@ export class OAuthClient {
         id_token: raw.id_token,
         scope: raw.scope,
       }
+      // OIDC Core §12.2: a refreshed ID token must verify and keep the same sub. One
+      // that does not is dropped; the stored ID token and profile stay as they were.
+      const prevIdToken = this.store.get()?.id_token
+      if (tokens.id_token && (this.cfg.verifyIdToken ?? true) && !(await this.refreshedIdTokenOk(tokens.id_token, prevIdToken))) {
+        tokens.id_token = undefined
+      }
+      if (tokens.id_token) this.storeProfileFromIdToken(tokens.id_token)
+      else tokens.id_token = prevIdToken
       this.store.set(tokens)
       return tokens
     } catch {
       this.store.set(null) // refresh failed — force re-login
+      this.profileStore.set(null)
       return null
     }
   }
 
-  private async verifyIdToken(idToken: string, nonce: string): Promise<void> {
+  private async idTokenVerifier(): Promise<TokenVerifier> {
     const p = await this.oidc()
     if (!this.verifier) {
       this.verifier = new TokenVerifier({
@@ -254,9 +292,40 @@ export class OAuthClient {
         fetch: this.fetchFn,
       })
     }
-    const verified = await this.verifier.verify(idToken)
+    return this.verifier
+  }
+
+  private async verifyIdToken(idToken: string, nonce: string): Promise<void> {
+    const verified = await (await this.idTokenVerifier()).verifyIdToken(idToken)
     const claimNonce = verified.claims.nonce
     if (claimNonce !== nonce) throw new Error('maintainerd: id_token nonce mismatch (possible replay)')
+  }
+
+  /** No nonce check on refresh (OIDC Core §12.2), but sub must not change. */
+  private async refreshedIdTokenOk(idToken: string, prevIdToken: string | undefined): Promise<boolean> {
+    try {
+      const verified = await (await this.idTokenVerifier()).verifyIdToken(idToken)
+      const prevSub = prevIdToken ? decodeJwtPayload(prevIdToken)?.sub : undefined
+      return prevSub === undefined || verified.subject === prevSub
+    } catch {
+      return false
+    }
+  }
+
+  private storeProfileFromIdToken(idToken: string | undefined): void {
+    if (!idToken) return
+    const profile = normalizeAccountProfile(decodeJwtPayload(idToken))
+    if (profile) this.profileStore.set(profile)
+  }
+}
+
+function decodeJwtPayload(token: string): Record<string, unknown> | null {
+  try {
+    const payload = token.split('.')[1]
+    if (!payload) return null
+    return JSON.parse(base64UrlDecodeToString(payload)) as Record<string, unknown>
+  } catch {
+    return null
   }
 }
 

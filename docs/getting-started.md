@@ -37,7 +37,7 @@ maintainerd **setup** (or created later as OAuth clients):
 
 | Value | What it is | Example |
 |-------|-----------|---------|
-| **Issuer** | The identity app's base URL (OIDC issuer) | `https://identity.auth.maintainerd.local` |
+| **Issuer** | Auth's `APP_PUBLIC_HOSTNAME`: the API host that signs tokens (OIDC issuer). Not the hosted login UI host. | `https://identity-api.auth.maintainerd.local` |
 | **Client ID** | The OAuth client registered for your app | `mtd_console_...` |
 | **Redirect URI** | Where auth sends the user back after login (browser apps) | `https://console.maintainerd.local/auth/callback` |
 
@@ -86,8 +86,8 @@ const verifier = new TokenVerifier({
 })
 
 // In your request handler, given the bearer token:
-const { subject, tenant, scopes, claims } = await verifier.verify(token)
-if (!scopes.includes('core:read')) throw new Error('forbidden')
+const { subject, tenant, scopes, permissions, claims } = await verifier.verify(token)
+if (!scopes.includes('core:read') && !permissions.includes('core:read')) throw new Error('forbidden')
 ```
 
 Next: [browser-auth](./browser-auth.md) · [backend-auth](./backend-auth.md) ·

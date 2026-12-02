@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { OAuthClient } from './oauth.js'
-import { memoryTokenStore } from './storage.js'
+import { memoryProfileStore, memoryTokenStore } from './storage.js'
 import { base64UrlEncode, base64UrlEncodeString } from './base64url.js'
 
 // ---- helpers -------------------------------------------------------------
@@ -77,16 +77,35 @@ describe('OAuthClient bearer mode', () => {
     const { key, jwks } = await idKey()
     const now = Math.floor(Date.now() / 1000)
     sessionMap.set('maintainerd.oauth.tx', JSON.stringify({ state: 'S', nonce: 'N', verifier: 'V', returnTo: '/x' }))
-    const idToken = await signId(key, { iss: 'https://iss', aud: 'c', exp: now + 60, nonce: 'N', sub: 'u1' })
+    const idToken = await signId(key, {
+      token_type: 'id_token',
+      iss: 'https://iss',
+      aud: 'c',
+      exp: now + 60,
+      nonce: 'N',
+      sub: 'u1',
+      name: 'Admin User',
+      email: 'admin@example.test',
+    })
     const fetch = router({
       '/token': () => new Response(JSON.stringify({ access_token: 'AT', expires_in: 3600, id_token: idToken, refresh_token: 'RT' }), { status: 200 }),
       '/jwks': () => new Response(JSON.stringify(jwks), { status: 200 }),
     })
     const store = memoryTokenStore()
-    const client = new OAuthClient({ issuer: 'https://iss', clientId: 'c', redirectUri: 'https://app/cb', store, fetch })
+    const profileStore = memoryProfileStore()
+    const client = new OAuthClient({
+      issuer: 'https://iss',
+      clientId: 'c',
+      redirectUri: 'https://app/cb',
+      store,
+      profileStore,
+      fetch,
+    })
     const r = await client.handleCallback('https://app/cb?code=abc&state=S')
     expect(r.returnTo).toBe('/x')
     expect(store.get()?.access_token).toBe('AT')
+    expect(profileStore.get()?.displayName).toBe('Admin User')
+    expect(client.getProfile()?.email).toBe('admin@example.test')
     expect(client.isAuthenticated()).toBe(true)
     expect(await client.getAccessToken()).toBe('AT')
   })
@@ -95,7 +114,7 @@ describe('OAuthClient bearer mode', () => {
     const { key, jwks } = await idKey()
     const now = Math.floor(Date.now() / 1000)
     sessionMap.set('maintainerd.oauth.tx', JSON.stringify({ state: 'S', nonce: 'GOOD', verifier: 'V', returnTo: '/' }))
-    const idToken = await signId(key, { iss: 'https://iss', aud: 'c', exp: now + 60, nonce: 'EVIL' })
+    const idToken = await signId(key, { token_type: 'id_token', iss: 'https://iss', aud: 'c', exp: now + 60, nonce: 'EVIL' })
     const fetch = router({
       '/token': () => new Response(JSON.stringify({ access_token: 'AT', expires_in: 60, id_token: idToken }), { status: 200 }),
       '/jwks': () => new Response(JSON.stringify(jwks), { status: 200 }),
@@ -121,23 +140,70 @@ describe('OAuthClient bearer mode', () => {
     expect(await client.getAccessToken()).toBe('NEW') // triggered a refresh
   })
 
-  it('userInfo attaches the bearer token; logout clears + redirects to end-session', async () => {
+  it('userInfo attaches the bearer token, stores profile; logout clears + redirects', async () => {
     sessionMap.set('maintainerd.oauth.tx', JSON.stringify({ state: 'S', nonce: 'N', verifier: 'V', returnTo: '/' }))
     const fetch = router({
       '/token': () => new Response(JSON.stringify({ access_token: 'AT', expires_in: 3600 }), { status: 200 }),
       '/userinfo': () => new Response(JSON.stringify({ sub: 'u1', email: 'a@b.c' }), { status: 200 }),
     })
-    const client = new OAuthClient({ issuer: 'https://iss', clientId: 'c', redirectUri: 'https://app/cb', verifyIdToken: false, postLogoutRedirectUri: 'https://app/bye', fetch })
+    const profileStore = memoryProfileStore()
+    const client = new OAuthClient({
+      issuer: 'https://iss',
+      clientId: 'c',
+      redirectUri: 'https://app/cb',
+      verifyIdToken: false,
+      postLogoutRedirectUri: 'https://app/bye',
+      profileStore,
+      fetch,
+    })
     await client.handleCallback('https://app/cb?code=abc&state=S')
     const me = await client.userInfo()
     expect(me?.sub).toBe('u1')
+    expect(profileStore.get()?.email).toBe('a@b.c')
     await client.logout()
     expect(client.isAuthenticated()).toBe(false)
+    expect(client.getProfile()).toBeNull()
     expect(String(assign.mock.calls.at(-1)?.[0])).toContain('https://iss/logout')
   })
 })
 
 describe('OAuthClient refresh + logout edges', () => {
+  // ECO-035: a refreshed ID token is verified before it replaces the stored one.
+  it('keeps the stored id_token and profile when a refreshed one fails verification', async () => {
+    const { key, jwks } = await idKey()
+    const now = Math.floor(Date.now() / 1000)
+    const id = (extra: Record<string, unknown>) =>
+      signId(key, { token_type: 'id_token', iss: 'https://iss', aud: 'c', exp: now + 60, sub: 'u1', name: 'Original', ...extra })
+    const original = await id({ nonce: 'N' })
+    const otherSub = await id({ sub: 'u2', name: 'Other' })
+    const [h, , sig] = (await id({})).split('.')
+    const tampered = `${h}.${base64UrlEncodeString(JSON.stringify({ iss: 'https://iss', aud: 'c', sub: 'u1', name: 'Forged' }))}.${sig}`
+    const valid = await id({ name: 'Renamed' })
+    const refreshed = [otherSub, tampered, valid]
+    let call = 0
+    const fetch = router({
+      '/token': () => {
+        call++
+        const idToken = call === 1 ? original : refreshed[call - 2]
+        return new Response(JSON.stringify({ access_token: `AT${call}`, expires_in: -1, refresh_token: 'RT', id_token: idToken }), { status: 200 })
+      },
+      '/jwks': () => new Response(JSON.stringify(jwks), { status: 200 }),
+    })
+    sessionMap.set('maintainerd.oauth.tx', JSON.stringify({ state: 'S', nonce: 'N', verifier: 'V', returnTo: '/' }))
+    const store = memoryTokenStore()
+    const client = new OAuthClient({ issuer: 'https://iss', clientId: 'c', redirectUri: 'https://app/cb', store, profileStore: memoryProfileStore(), fetch })
+    await client.handleCallback('https://app/cb?code=abc&state=S')
+
+    for (const bad of ['other sub', 'tampered']) {
+      expect(await client.getAccessToken(), bad).toMatch(/^AT/)
+      expect(store.get()?.id_token, bad).toBe(original)
+      expect(client.getProfile()?.displayName, bad).toBe('Original')
+    }
+    await client.getAccessToken()
+    expect(store.get()?.id_token).toBe(valid)
+    expect(client.getProfile()?.displayName).toBe('Renamed')
+  })
+
   it('clears the session when a refresh fails', async () => {
     sessionMap.set('maintainerd.oauth.tx', JSON.stringify({ state: 'S', nonce: 'N', verifier: 'V', returnTo: '/' }))
     let call = 0

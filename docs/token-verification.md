@@ -7,7 +7,7 @@ request) or ask auth **remotely** via introspection (authoritative for revocatio
 
 ## Local verification — `TokenVerifier`
 
-`TokenVerifier` validates an RS256 JWT against auth's published JWKS and checks the
+`TokenVerifier` validates an RS256 or PS256 access token against auth's published JWKS and checks the
 standard claims. It caches the JWKS and rotates keys automatically on a `kid` miss.
 
 ```ts
@@ -17,13 +17,16 @@ const oidc = await discover(process.env.ISSUER!)
 
 const verifier = new TokenVerifier({
   jwksUri: oidc.jwks_uri,
-  issuer: oidc.issuer,           // optional but recommended — rejects wrong iss
-  audience: process.env.MY_AUD,  // optional but recommended — rejects wrong aud
+  issuer: oidc.issuer,           // required — auth's APP_PUBLIC_HOSTNAME (the API host)
+  audience: process.env.MY_AUD,  // required — auth signs every app's tokens with one key; aud keeps theirs out
   leewaySeconds: 60,             // optional clock-skew tolerance (default 60)
 })
 
 const result = await verifier.verify(bearerToken)
-// result: { subject, tenant, scopes, claims }
+// result: { subject, tenant, scopes, permissions, claims }
+
+// DPoP (`Authorization: DPoP <token>`): pass the proof and the request
+await verifier.verify(token, { proof: req.headers.dpop, method: req.method, url: `https://${req.headers.host}${req.url}` })
 ```
 
 ### What it returns
@@ -31,18 +34,23 @@ const result = await verifier.verify(bearerToken)
 | Field | Type | Source |
 |-------|------|--------|
 | `subject` | `string` | the `sub` claim (the user or service id) |
-| `tenant` | `string \| undefined` | the `tenant` claim (multi-tenant isolation) |
+| `tenant` | `string \| undefined` | the `tenant_id` claim: the tenant UUID (multi-tenant isolation) |
 | `scopes` | `string[]` | the `scope` claim, space-split |
+| `permissions` | `string[]` | the `permissions` array auth mints from the caller's roles |
 | `claims` | `object` | the full decoded payload |
 
 ### What it enforces (and rejects)
 
-- **RS256 only.** Any other `alg` — including `none` and the HS family — is rejected
+- **RS256 / PS256 only.** Any other `alg` — including `none` and the HS family — is rejected
   outright. This closes the classic algorithm-confusion attack.
 - **Signature.** Verified against the matching JWKS key (by `kid`). A tampered
   payload fails. If no key matches the `kid`, it refreshes the JWKS once, then throws.
-- **Expiry / not-before.** `exp` and `nbf` are checked with `leewaySeconds` tolerance.
-- **Issuer / audience.** If you configured `issuer` / `audience`, a mismatch throws.
+- **Expiry / not-before.** `exp` is required; `exp` and `nbf` are checked with `leewaySeconds` tolerance.
+- **Issuer / audience.** Both are required; a mismatch throws.
+- **Token type.** Only access tokens (`token_type` `access_token` or `DPoP`) pass; ID,
+  refresh and back-channel logout tokens are refused.
+- **DPoP.** A token with `cnf.jkt` is refused unless `verify` gets a valid RFC 9449 proof
+  for this request (`htm`, `htu`, `iat`, `ath`, key thumbprint, no replay).
   `aud` may be a string or an array.
 - **Malformed input.** A non-three-part JWT throws.
 
@@ -50,9 +58,9 @@ Every failure throws; a resolved promise means the token is valid. Authorize on 
 returned scopes/tenant:
 
 ```ts
-const { tenant, scopes } = await verifier.verify(token)
-if (tenant !== requestTenant) throw forbidden()
-if (!scopes.includes('core:write')) throw forbidden()
+const { tenant, scopes, permissions } = await verifier.verify(token)
+if (tenant !== requestTenantId) throw forbidden() // tenant_id is the tenant UUID
+if (!scopes.includes('core:write') && !permissions.includes('core:write')) throw forbidden()
 ```
 
 ### Key rotation
