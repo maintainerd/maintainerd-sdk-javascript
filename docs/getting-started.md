@@ -86,8 +86,8 @@ const verifier = new TokenVerifier({
 })
 
 // In your request handler, given the bearer token:
-const { subject, tenant, scopes, permissions, claims } = await verifier.verify(token)
-if (!scopes.includes('core:read') && !permissions.includes('core:read')) throw new Error('forbidden')
+const { subject, tenant, permissions, claims } = await verifier.verify(token)
+if (!permissions.includes('core:read')) throw new Error('forbidden') // permissions, not scope
 ```
 
 Next: [browser-auth](./browser-auth.md) · [backend-auth](./backend-auth.md) ·

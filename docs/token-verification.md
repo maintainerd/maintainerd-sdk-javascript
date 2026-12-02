@@ -8,7 +8,8 @@ request) or ask auth **remotely** via introspection (authoritative for revocatio
 ## Local verification — `TokenVerifier`
 
 `TokenVerifier` validates an RS256 or PS256 access token against auth's published JWKS and checks the
-standard claims. It caches the JWKS and rotates keys automatically on a `kid` miss.
+standard claims. It caches the JWKS and refetches it on a `kid` miss (at most once
+every 10 seconds).
 
 ```ts
 import { TokenVerifier, discover } from '@maintainerd/maintainerd-sdk-javascript'
@@ -44,30 +45,37 @@ await verifier.verify(token, { proof: req.headers.dpop, method: req.method, url:
 - **RS256 / PS256 only.** Any other `alg` — including `none` and the HS family — is rejected
   outright. This closes the classic algorithm-confusion attack.
 - **Signature.** Verified against the matching JWKS key (by `kid`). A tampered
-  payload fails. If no key matches the `kid`, it refreshes the JWKS once, then throws.
+  payload fails. If no key matches the `kid`, it refreshes the JWKS (one fetch at a
+  time, at most once every 10s), then throws.
 - **Expiry / not-before.** `exp` is required; `exp` and `nbf` are checked with `leewaySeconds` tolerance.
 - **Issuer / audience.** Both are required; a mismatch throws.
-- **Token type.** Only access tokens (`token_type` `access_token` or `DPoP`) pass; ID,
-  refresh and back-channel logout tokens are refused.
+- **Token type.** Only access tokens pass: the header must be `typ: at+jwt`
+  (RFC 9068) and `token_type` must be `access_token` or `DPoP`. ID, refresh and
+  back-channel logout tokens are refused.
 - **DPoP.** A token with `cnf.jkt` is refused unless `verify` gets a valid RFC 9449 proof
-  for this request (`htm`, `htu`, `iat`, `ath`, key thumbprint, no replay).
+  for this request (`htm`, `htu`, `iat`, `ath`, key thumbprint, no replay). Replay is
+  tracked per process; pass `replayCache` (e.g. Redis `SET NX` with an expiry) so
+  replicas share it.
   `aud` may be a string or an array.
 - **Malformed input.** A non-three-part JWT throws.
 
-Every failure throws; a resolved promise means the token is valid. Authorize on the
-returned scopes/tenant:
+Every failure throws; a resolved promise means the token is valid. Authorize on
+`permissions` (what the caller holds). `scopes` is only what the client was allowed
+to ask for, an operator-edited list, so it must not grant on its own:
 
 ```ts
-const { tenant, scopes, permissions } = await verifier.verify(token)
+const { tenant, permissions } = await verifier.verify(token)
 if (tenant !== requestTenantId) throw forbidden() // tenant_id is the tenant UUID
-if (!scopes.includes('core:write') && !permissions.includes('core:write')) throw forbidden()
+if (!permissions.includes('core:write')) throw forbidden()
 ```
 
 ### Key rotation
 
 You construct **one** `TokenVerifier` and reuse it. It fetches the JWKS on first
 use, caches keys by `kid`, and — when a token arrives with an unknown `kid` (a
-rotation) — re-fetches once before failing. No restart needed when auth rotates keys.
+rotation) — re-fetches before failing. Concurrent misses share one fetch, and
+fetches are at least 10s apart, so forged tokens with random `kid`s cannot turn
+your API into a JWKS request amplifier. No restart needed when auth rotates keys.
 
 ## Introspection & revocation
 
@@ -82,6 +90,8 @@ import { introspect, discover } from '@maintainerd/maintainerd-sdk-javascript'
 
 const oidc = await discover(process.env.ISSUER!)
 
+// Auth advertises it in discovery ({issuer}/api/v1/oauth/introspect) and requires
+// client authentication: a confidential client of the same tenant.
 const info = await introspect(token, {
   introspectionEndpoint: oidc.introspection_endpoint!,
   clientId: process.env.CLIENT_ID!,

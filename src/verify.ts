@@ -15,7 +15,16 @@ export interface VerifyConfig {
   audience: string
   /** Allowed clock skew in seconds for exp/nbf (default 60). */
   leewaySeconds?: number
+  /** Shared DPoP proof replay guard for replicas (e.g. Redis SET NX with an expiry).
+   *  Defaults to a per-process map. */
+  replayCache?: ReplayCache
   fetch?: typeof fetch
+}
+
+/** Records a DPoP proof id until `expiresAt` (epoch seconds), atomically, and
+ *  returns true only if it was not already recorded. A rejection refuses the proof. */
+export interface ReplayCache {
+  store(id: string, expiresAt: number): boolean | Promise<boolean>
 }
 
 export interface VerifiedToken {
@@ -49,10 +58,15 @@ const TOKEN_ALGS: Alg[] = ['RS256', 'PS256']
 // Freshness window for DPoP proofs, matching auth's own validator.
 const PROOF_MAX_AGE = 300
 const PROOF_FUTURE_SKEW = 30
+// Minimum gap between JWKS fetches, so tokens with random kids cannot make every
+// request refetch auth's JWKS (ECO-029). Matches the Go SDK.
+const JWKS_MIN_REFETCH_MS = 10_000
 
 export class TokenVerifier {
   private keys = new Map<string, CryptoKey>()
   private jwks: JsonWebKey[] | null = null
+  private jwksLoading: Promise<void> | null = null
+  private jwksAttemptedAt = -Infinity
   private seenProofs = new Map<string, number>() // `${jkt}:${jti}` → expiry (s); replay guard
 
   constructor(private cfg: VerifyConfig) {
@@ -64,9 +78,8 @@ export class TokenVerifier {
   /** Verify an access token: signature (RS256/PS256 via JWKS), exp/nbf, issuer,
    *  audience and token type. A DPoP-bound token (`cnf.jkt`) needs `dpop`. */
   async verify(token: string, dpop?: DPoPRequest): Promise<VerifiedToken> {
-    const v = await this.verifyJwt(token)
-    // Auth signs ID, refresh and logout tokens with the same key, iss and (often) aud;
-    // only token_type tells them apart.
+    const v = await this.verifyJwt(token, true)
+    // Defence in depth on top of typ: the same rule as auth's IsAccessTokenType.
     const type = v.claims.token_type
     if (type !== 'access_token' && type !== 'DPoP') throw new Error('maintainerd: token is not an access token')
     const jkt = (v.claims.cnf as { jkt?: unknown } | undefined)?.jkt
@@ -81,12 +94,15 @@ export class TokenVerifier {
     return v
   }
 
-  private async verifyJwt(token: string): Promise<VerifiedToken> {
+  private async verifyJwt(token: string, accessToken = false): Promise<VerifiedToken> {
     const parts = token.split('.')
     if (parts.length !== 3) throw new Error('maintainerd: malformed JWT')
     const [headerB64, payloadB64, sigB64] = parts as [string, string, string]
 
-    const header = JSON.parse(base64UrlDecodeToString(headerB64)) as { alg?: string; kid?: string }
+    const header = JSON.parse(base64UrlDecodeToString(headerB64)) as { alg?: string; kid?: string; typ?: string }
+    // RFC 9068 §4: auth types access tokens at+jwt; ID, refresh and logout tokens are JWT.
+    const typ = header.typ?.toLowerCase()
+    if (accessToken && typ !== 'at+jwt' && typ !== 'application/at+jwt') throw new Error('maintainerd: token is not an access token')
     if (!TOKEN_ALGS.includes(header.alg as Alg)) throw new Error(`maintainerd: unsupported JWT alg ${header.alg}`)
     const alg = header.alg as Alg
 
@@ -142,17 +158,21 @@ export class TokenVerifier {
     if (now - c.iat > PROOF_MAX_AGE || c.iat - now > PROOF_FUTURE_SKEW) throw fail('proof is stale or from the future')
     if (c.ath !== (await sha256b64(token))) throw fail('proof ath does not match the token')
 
-    // shortcut: in-memory per process; replicas do not share it. Use a shared store if cross-replica replay matters.
-    for (const [k, exp] of this.seenProofs) if (exp < now) this.seenProofs.delete(k)
     const id = `${jkt}:${c.jti}`
+    const expiresAt = now + PROOF_MAX_AGE + PROOF_FUTURE_SKEW
+    if (this.cfg.replayCache) {
+      if (!(await this.cfg.replayCache.store(id, expiresAt))) throw fail('proof replayed')
+      return
+    }
+    for (const [k, exp] of this.seenProofs) if (exp < now) this.seenProofs.delete(k)
     if (this.seenProofs.has(id)) throw fail('proof replayed')
-    this.seenProofs.set(id, now + PROOF_MAX_AGE + PROOF_FUTURE_SKEW)
+    this.seenProofs.set(id, expiresAt)
   }
 
   private async keyFor(kid: string | undefined, alg: Alg): Promise<CryptoKey> {
     const cacheKey = `${kid}:${alg}`
     if (kid && this.keys.has(cacheKey)) return this.keys.get(cacheKey) as CryptoKey
-    await this.loadJwks() // refresh on a kid miss (key rotation)
+    await this.refreshJwks() // refresh on a kid miss (key rotation), throttled
     const jwk = (this.jwks ?? []).find(
       (k) => (kid ? (k as { kid?: string }).kid === kid : true) && k.kty === 'RSA',
     )
@@ -161,6 +181,17 @@ export class TokenVerifier {
     const jwkKid = (jwk as { kid?: string }).kid
     if (jwkKid) this.keys.set(`${jwkKid}:${alg}`, key)
     return key
+  }
+
+  /** One fetch at a time, and at most one per JWKS_MIN_REFETCH_MS. */
+  private refreshJwks(): Promise<void> {
+    if (this.jwksLoading) return this.jwksLoading
+    if (Date.now() - this.jwksAttemptedAt < JWKS_MIN_REFETCH_MS) return Promise.resolve()
+    this.jwksAttemptedAt = Date.now()
+    this.jwksLoading = this.loadJwks().finally(() => {
+      this.jwksLoading = null
+    })
+    return this.jwksLoading
   }
 
   private async loadJwks(): Promise<void> {
@@ -172,8 +203,8 @@ export class TokenVerifier {
   }
 }
 
-/** Key material only. Auth labels every JWK `alg: RS256` even when a tenant signs
- *  PS256 with it (TOK-011), and Web Crypto refuses an import whose `alg` differs. */
+/** Key material only. Auth's JWKS carries no `alg` (a tenant may sign RS256 or PS256
+ *  with one key, TOK-011), and Web Crypto refuses an import whose `alg` differs. */
 function bareJwk(jwk: JsonWebKey | Record<string, string>): JsonWebKey {
   const { kty, n, e, crv, x, y } = jwk as Record<string, string>
   return Object.fromEntries(Object.entries({ kty, n, e, crv, x, y }).filter(([, v]) => v !== undefined)) as JsonWebKey

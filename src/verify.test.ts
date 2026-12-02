@@ -14,7 +14,7 @@ async function keyAndJwks() {
   const jwk = (await crypto.subtle.exportKey('jwk', kp.publicKey)) as Record<string, unknown>
   jwk.kid = 'test-kid'
   jwk.use = 'sig'
-  jwk.alg = 'RS256' // auth labels every key RS256, whatever the tenant signs with (TOK-011)
+  delete jwk.alg // auth's JWKS has no alg: a tenant may sign RS256 or PS256 with it (TOK-011)
   // The same RSA key re-imported for RSA-PSS, so PS256 tokens verify against that JWK.
   const pkcs8 = await crypto.subtle.exportKey('pkcs8', kp.privateKey)
   const psKey = await crypto.subtle.importKey('pkcs8', pkcs8, { name: 'RSA-PSS', hash: 'SHA-256' }, false, ['sign'])
@@ -22,7 +22,7 @@ async function keyAndJwks() {
 }
 
 async function sign(key: CryptoKey, payload: Record<string, unknown>, header: Record<string, unknown> = {}) {
-  const h = { alg: 'RS256', typ: 'JWT', kid: 'test-kid', ...header }
+  const h = { alg: 'RS256', typ: 'at+jwt', kid: 'test-kid', ...header }
   const input = `${base64UrlEncodeString(JSON.stringify(h))}.${base64UrlEncodeString(JSON.stringify(payload))}`
   const algo = h.alg === 'PS256' ? { name: 'RSA-PSS', saltLength: 32 } : h.alg === 'ES256' ? { name: 'ECDSA', hash: 'SHA-256' } : { name: 'RSASSA-PKCS1-v1_5' }
   const sig = await crypto.subtle.sign(algo, key, new TextEncoder().encode(input))
@@ -53,7 +53,7 @@ describe('TokenVerifier', () => {
     expect(r.permissions).toEqual(['orders:write'])
   })
 
-  it('accepts PS256 signed with a key auth publishes as RS256 (TOK-011)', async () => {
+  it('accepts PS256 signed with a key auth publishes without alg (TOK-011)', async () => {
     const { psKey, jwks } = await keyAndJwks()
     const r = await verifier(jwks).verify(await sign(psKey, access(), { alg: 'PS256' }))
     expect(r.subject).toBe('u1')
@@ -78,10 +78,38 @@ describe('TokenVerifier', () => {
     await expect(verifier(jwks).verify(await sign(key, access(extra)))).rejects.toThrow(/not an access token/)
   })
 
+  it.each([
+    ['JWT', false],
+    [undefined, false],
+    ['at+jwt', true],
+    ['application/at+JWT', true],
+  ])('requires the RFC 9068 typ at+jwt: typ %s (ECO-009)', async (typ, ok) => {
+    const { key, jwks } = await keyAndJwks()
+    const p = verifier(jwks).verify(await sign(key, access(), { typ }))
+    if (ok) expect((await p).subject).toBe('u1')
+    else await expect(p).rejects.toThrow(/not an access token/)
+  })
+
+  it('fetches the JWKS at most once per window for unknown kids (ECO-029)', async () => {
+    const { key, jwks } = await keyAndJwks()
+    let fetches = 0
+    const v = verifier(null, {
+      fetch: (async () => {
+        fetches++
+        return new Response(JSON.stringify(jwks), { status: 200 })
+      }) as unknown as typeof fetch,
+    })
+    const forged = await Promise.all(Array.from({ length: 20 }, (_, i) => sign(key, access(), { kid: `random-${i}` })))
+    await Promise.allSettled(forged.map((t) => v.verify(t)))
+    await Promise.allSettled(forged.map((t) => v.verify(t)))
+    expect(fetches).toBe(1)
+    expect((await v.verify(await sign(key, access()))).subject).toBe('u1') // the known kid still verifies
+  })
+
   it('verifyIdToken accepts an id token and refuses an access token', async () => {
     const { key, jwks } = await keyAndJwks()
     const v = verifier(jwks)
-    expect((await v.verifyIdToken(await sign(key, access({ token_type: 'id_token' })))).subject).toBe('u1')
+    expect((await v.verifyIdToken(await sign(key, access({ token_type: 'id_token' }), { typ: 'JWT' }))).subject).toBe('u1')
     await expect(v.verifyIdToken(await sign(key, access()))).rejects.toThrow(/not an ID token/)
   })
 
@@ -95,7 +123,7 @@ describe('TokenVerifier', () => {
 
   it('rejects alg=none (alg confusion)', async () => {
     const { jwks } = await keyAndJwks()
-    const header = base64UrlEncodeString(JSON.stringify({ alg: 'none', typ: 'JWT' }))
+    const header = base64UrlEncodeString(JSON.stringify({ alg: 'none', typ: 'at+jwt' }))
     const payload = base64UrlEncodeString(JSON.stringify(access()))
     await expect(verifier(jwks).verify(`${header}.${payload}.`)).rejects.toThrow(/alg/)
   })
@@ -178,6 +206,17 @@ describe('TokenVerifier DPoP', () => {
     await expect(v.verify(token, { proof: await proof(other, token), method: 'GET', url: URL_ })).rejects.toThrow(/DPoP/)
     await expect(v.verify(token, { proof: await proof(c, token, 'GET', 'https://api.example/admin'), method: 'GET', url: URL_ })).rejects.toThrow(/DPoP/)
     await expect(v.verify(token, { proof: undefined, method: 'GET', url: URL_ })).rejects.toThrow(/DPoP/)
+  })
+
+  it('uses a shared replayCache so replicas refuse a proof another accepted', async () => {
+    const { key, jwks } = await keyAndJwks()
+    const c = await client()
+    const token = await sign(key, access({ token_type: 'DPoP', cnf: { jkt: c.jkt } }))
+    const seen = new Set<string>()
+    const replayCache = { store: (id: string) => !seen.has(id) && !!seen.add(id) }
+    const p = await proof(c, token)
+    expect((await verifier(jwks, { replayCache }).verify(token, { proof: p, method: 'GET', url: URL_ })).subject).toBe('u1')
+    await expect(verifier(jwks, { replayCache }).verify(token, { proof: p, method: 'GET', url: URL_ })).rejects.toThrow(/replayed/)
   })
 
   it('leaves an unbound Bearer token working as before', async () => {

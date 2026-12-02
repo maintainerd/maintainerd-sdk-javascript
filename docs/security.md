@@ -46,12 +46,14 @@ The SDK can't enforce these — you must:
   secret store or env vars — never in source, never shipped to the browser. Prefer
   `privateKeyJwt` over `clientCredentials` where you can (no shared secret on the wire).
 - **Authorize, don't just authenticate.** A verified token tells you *who* — you must
-  still check `scopes` and `tenant` against what the request is allowed to do:
+  still check `permissions` and `tenant` against what the request is allowed to do.
+  Do not authorize on `scopes`: that is the client's operator-edited allow-list,
+  not what the caller holds:
 
   ```ts
-  const { tenant, scopes, permissions } = await verifier.verify(token)
+  const { tenant, permissions } = await verifier.verify(token)
   if (tenant !== requestTenantId) throw forbidden() // tenant isolation (tenant_id UUID)
-  if (!scopes.includes('core:write') && !permissions.includes('core:write')) throw forbidden() // least privilege
+  if (!permissions.includes('core:write')) throw forbidden() // least privilege
   ```
 
 - **Honor revocation where it matters.** Local verification trusts a JWT until it
