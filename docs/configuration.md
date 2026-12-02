@@ -18,7 +18,7 @@ tracing, or non-standard runtimes; it defaults to the global `fetch`.
 | `postLogoutRedirectUri` | `string` | — | Where to land after logout when there's no end-session endpoint. |
 | `tokenDelivery` | `'bearer' \| 'cookie'` | `'bearer'` | How auth returns tokens. See [browser-auth](./browser-auth.md#token-delivery-modes). |
 | `verifyIdToken` | `boolean` | `true` | Verify the `id_token` signature + claims in bearer mode. Leave on. |
-| `store` | `TokenStore` | `sessionTokenStore()` | Where bearer tokens are persisted. |
+| `store` | `TokenStore` | `memoryTokenStore()` | Where bearer tokens are kept. `sessionTokenStore()` survives reloads but is readable by XSS. |
 | `fetch` | `typeof fetch` | global `fetch` | Injectable fetch. |
 
 Required constructor fields (`issuer`, `clientId`, `redirectUri`) are validated —

@@ -15,9 +15,13 @@ enforces for you and what remains **your** responsibility.
 - **Replay protection via `nonce` + id_token verification.** In bearer mode the
   `id_token` is verified against the JWKS (signature + `iss` / `aud` / `exp`) and its
   `nonce` must match the one minted at login — defeating token injection/replay.
-- **httpOnly cookie mode.** With `tokenDelivery: 'cookie'`, tokens are set by auth as
-  httpOnly `__Host-*` / `__Secure-*` cookies and never enter JavaScript, so an XSS
-  bug cannot exfiltrate them. This is the most secure mode for a same-origin SPA.
+- **Tokens in memory by default.** Bearer tokens are not written to Web Storage
+  unless you pass a persistent store, so an XSS bug cannot lift a stored refresh
+  token.
+- **Cookie mode is same-origin only.** With `tokenDelivery: 'cookie'` auth sets
+  httpOnly `__Host-*` / `__Secure-*` cookies, but it still returns the tokens in the
+  response body too, and the mode only works when the app is on the issuer's origin
+  (the SDK refuses it otherwise).
 
 ### Token verification
 
@@ -60,9 +64,9 @@ The SDK can't enforce these — you must:
   expires. For high-value or logout-sensitive operations, [introspect](./token-verification.md#introspection--revocation)
   the token so a revoked session is rejected immediately.
 - **Register exact redirect URIs.** Keep the allow-list tight; never use wildcards.
-- **Pick cookie mode for same-origin SPAs.** If your app and API are same-site, cookie
-  delivery keeps tokens out of reach of XSS. Use bearer mode only when you need
-  cross-origin token flow.
+- **Cross-domain SPAs use bearer mode** with the default in-memory store, or a
+  backend-for-frontend for high-value apps. Cookie mode needs the app on the
+  issuer's origin.
 
 ## Reporting
 

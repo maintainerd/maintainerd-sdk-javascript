@@ -221,6 +221,42 @@ describe('OAuthClient refresh + logout edges', () => {
     expect(client.isAuthenticated()).toBe(false)
   })
 
+  it('shares one refresh between parallel callers (ECO-013)', async () => {
+    sessionMap.set('maintainerd.oauth.tx', JSON.stringify({ state: 'S', nonce: 'N', verifier: 'V', returnTo: '/' }))
+    let refreshes = 0
+    const fetch = router({
+      '/token': () => {
+        if (refreshes++ === 0) return new Response(JSON.stringify({ access_token: 'OLD', expires_in: -1, refresh_token: 'RT' }), { status: 200 })
+        // auth rotates on first use and refuses the same refresh token again
+        return refreshes === 2
+          ? new Response(JSON.stringify({ access_token: 'NEW', expires_in: 3600, refresh_token: 'RT2' }), { status: 200 })
+          : new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })
+      },
+    })
+    const client = new OAuthClient({ issuer: 'https://iss', clientId: 'c', redirectUri: 'https://app/cb', verifyIdToken: false, fetch })
+    await client.handleCallback('https://app/cb?code=abc&state=S')
+    const got = await Promise.all(Array.from({ length: 5 }, () => client.getAccessToken()))
+    expect(got).toEqual(['NEW', 'NEW', 'NEW', 'NEW', 'NEW'])
+    expect(refreshes - 1).toBe(1) // one /token refresh request
+    expect(client.isAuthenticated()).toBe(true)
+  })
+
+  it('keeps the session when the refresh hits a network error (ECO-013)', async () => {
+    sessionMap.set('maintainerd.oauth.tx', JSON.stringify({ state: 'S', nonce: 'N', verifier: 'V', returnTo: '/' }))
+    let call = 0
+    const fetch = router({
+      '/token': () => {
+        if (call++ === 0) return new Response(JSON.stringify({ access_token: 'OLD', expires_in: -1, refresh_token: 'RT' }), { status: 200 })
+        throw new TypeError('Failed to fetch')
+      },
+    })
+    const store = memoryTokenStore()
+    const client = new OAuthClient({ issuer: 'https://iss', clientId: 'c', redirectUri: 'https://app/cb', verifyIdToken: false, store, fetch })
+    await client.handleCallback('https://app/cb?code=abc&state=S')
+    await expect(client.getAccessToken()).rejects.toThrow(/Failed to fetch/)
+    expect(store.get()?.refresh_token).toBe('RT')
+  })
+
   it('logout falls back to postLogoutRedirectUri when there is no end-session endpoint', async () => {
     const noLogout = { ...disco }
     delete (noLogout as { end_session_endpoint?: string }).end_session_endpoint
@@ -250,6 +286,24 @@ describe('OAuthClient cookie mode', () => {
     expect(client.isAuthenticated()).toBe(false)
     const me = await client.userInfo() // uses credentials:include
     expect(me?.sub).toBe('u1')
+  })
+})
+
+describe('OAuthClient defaults and preconditions', () => {
+  it('keeps tokens in memory by default, not sessionStorage (ECO-030)', async () => {
+    sessionMap.set('maintainerd.oauth.tx', JSON.stringify({ state: 'S', nonce: 'N', verifier: 'V', returnTo: '/' }))
+    const fetch = router({ '/token': () => new Response(JSON.stringify({ access_token: 'AT', expires_in: 3600, refresh_token: 'RT' }), { status: 200 }) })
+    const client = new OAuthClient({ issuer: 'https://iss', clientId: 'c', redirectUri: 'https://app/cb', verifyIdToken: false, fetch })
+    await client.handleCallback('https://app/cb?code=abc&state=S')
+    expect(await client.getAccessToken()).toBe('AT')
+    expect(sessionMap.has('maintainerd.tokens')).toBe(false)
+  })
+
+  it('refuses cookie mode when the app is not on the issuer origin (ECO-014)', () => {
+    ;(window.location as unknown as { origin: string }).origin = 'https://app.other.example'
+    expect(() => new OAuthClient({ issuer: 'https://iss', clientId: 'c', redirectUri: 'https://app/cb', tokenDelivery: 'cookie' })).toThrow(/issuer's origin/)
+    ;(window.location as unknown as { origin: string }).origin = 'https://iss'
+    expect(() => new OAuthClient({ issuer: 'https://iss/', clientId: 'c', redirectUri: 'https://iss/cb', tokenDelivery: 'cookie' })).not.toThrow()
   })
 })
 
