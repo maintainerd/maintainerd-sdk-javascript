@@ -88,9 +88,12 @@ const me = await api.get('/me')
 ```
 
 `getAccessToken()` returns the current access token, transparently refreshing it
-with the stored `refresh_token` when it is expired or about to expire. If the
-refresh fails (e.g. the session was revoked), it clears the session and returns
-`null` — pair it with `onUnauthorized` to bounce the user back to login.
+with the stored `refresh_token` when it is expired or about to expire. Parallel
+callers share one refresh (auth rotates refresh tokens and refuses a reused one).
+If auth refuses the refresh (e.g. the session was revoked), it clears the session
+and returns `null` — pair it with `onUnauthorized` to bounce the user back to
+login. A network or server error rejects instead and keeps the session, so a
+flaky connection does not log the user out.
 
 ## Userinfo
 
@@ -119,12 +122,18 @@ Tokens come back in the token-endpoint response body. The SDK stores them (see
 below) and you attach `Authorization: Bearer <token>` to API calls via
 `ApiClient({ getToken })`. Works cross-origin. The `id_token` is fully verified.
 
-### `cookie` — most secure for same-origin SPAs
+### `cookie` — same-origin apps only
 
 The SDK sends `X-Token-Delivery: cookie` on the code exchange. Auth responds by
 setting httpOnly, `Secure` cookies — `__Host-access_token`, `__Host-id_token`,
-`__Secure-refresh_token` — and returns **no tokens in the body**. Your JavaScript
-never touches the tokens (immune to token theft via XSS).
+`__Secure-refresh_token`.
+
+Cookie mode works **only when the app is served from the issuer's origin** (auth's
+own host, or the same reverse proxy): auth's CORS is never credentialed and the
+`__Host-` cookies are host-only. `OAuthClient` throws at construction when the
+page's origin differs from the issuer's. Auth also still returns the tokens in the
+response body, so cookie mode does not hide them from injected script today.
+Cross-domain SPAs use bearer mode (tokens in memory) or a backend-for-frontend.
 
 ```ts
 const auth = new OAuthClient({ /* ... */, tokenDelivery: 'cookie' })
@@ -135,19 +144,22 @@ In cookie mode:
 - `getAccessToken()` returns `null` and `isAuthenticated()` returns `false` — the
   SDK genuinely has no token. Use `await auth.userInfo()` (which sends the cookie)
   to confirm the session.
-- Your API and auth must be **same-site** for `__Host-`/`__Secure-` cookies to flow;
-  set `withCredentials: true` on the `ApiClient`.
+- Set `withCredentials: true` on the `ApiClient`.
 
 ## Token storage (bearer mode)
 
-By default tokens live in `sessionStorage` (cleared when the tab closes). Override:
+By default tokens live **in memory**: a reload loses them, and the next `login()`
+is usually a silent SSO through auth's session. This keeps the long-lived refresh
+token out of reach of an XSS bug. `sessionTokenStore()` survives reloads, but any
+script on your origin can read the refresh token from it. For high-value apps use a
+backend-for-frontend. Override:
 
 ```ts
 import { OAuthClient, sessionTokenStore } from '@maintainerd/maintainerd-sdk-javascript/browser'
 import { memoryTokenStore } from '@maintainerd/maintainerd-sdk-javascript'
 
-new OAuthClient({ /* ... */, store: memoryTokenStore() })      // in-memory (lost on reload)
-new OAuthClient({ /* ... */, store: sessionTokenStore('my.k') }) // custom key
+new OAuthClient({ /* ... */, store: memoryTokenStore() })      // the default (lost on reload)
+new OAuthClient({ /* ... */, store: sessionTokenStore('my.k') }) // sessionStorage, readable by XSS
 ```
 
 Implement the `TokenStore` interface yourself for any other backing (see

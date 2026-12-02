@@ -11,6 +11,13 @@ export interface RawTokenResponse {
   error_description?: string
 }
 
+/** The token endpoint answered with an error (as opposed to a network failure). */
+export class TokenEndpointError extends Error {
+  constructor(message: string, readonly status: number, readonly error?: string) {
+    super(message)
+  }
+}
+
 export async function requestToken(
   tokenEndpoint: string,
   form: URLSearchParams,
@@ -24,7 +31,7 @@ export async function requestToken(
   const data = (await res.json().catch(() => ({}))) as RawTokenResponse
   if (!res.ok || !data.access_token) {
     const detail = data.error_description ? ` (${data.error_description})` : ''
-    throw new Error(`maintainerd: token endpoint error: ${data.error ?? res.status}${detail}`)
+    throw new TokenEndpointError(`maintainerd: token endpoint error: ${data.error ?? res.status}${detail}`, res.status, data.error)
   }
   return data as RawTokenResponse & { access_token: string }
 }

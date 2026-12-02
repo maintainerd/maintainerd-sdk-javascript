@@ -16,8 +16,8 @@ npm install @maintainerd/maintainerd-sdk-javascript
 - **Browser login** — OAuth2 `authorization_code` + **PKCE** against the identity
   app, with automatic token refresh, logout, and userinfo.
 - **Two token-delivery modes** — **bearer** (token in body → `Authorization`
-  header) and **cookie** (httpOnly `__Host-*` cookies; the app never touches
-  tokens), matching how maintainerd-auth issues tokens.
+  header, kept in memory by default) and **cookie** (httpOnly `__Host-*`
+  cookies, same-origin apps only), matching how maintainerd-auth issues tokens.
 - **Machine-to-machine** — `client_credentials` and `private_key_jwt` (RFC 7523)
   for backend services authenticating as themselves.
 - **Token verification** — validate maintainerd JWTs locally against the JWKS
@@ -83,12 +83,21 @@ const claims = await verifier.verify(bearerToken) // { subject, tenant (tenant_i
 ## Two token-delivery modes
 
 - **`tokenDelivery: 'bearer'`** (default) — tokens returned in the body; the SDK
-  stores them and sends `Authorization: Bearer …`. Pair with `ApiClient({ getToken })`.
+  keeps them in memory (pass `store: sessionTokenStore()` to survive reloads, at
+  the cost of exposing the refresh token to XSS) and sends
+  `Authorization: Bearer …`. Pair with `ApiClient({ getToken })`. Parallel calls
+  at expiry share one refresh.
 - **`tokenDelivery: 'cookie'`** — the SDK sends `X-Token-Delivery: cookie`; auth
   sets httpOnly, Secure `__Host-access_token` / `__Host-id_token` /
-  `__Secure-refresh_token` cookies. The app never sees the tokens. Pair with
-  `ApiClient({ withCredentials: true })`; use `auth.userInfo()` to confirm the
-  session. The most secure choice for a same-origin SPA.
+  `__Secure-refresh_token` cookies. Pair with `ApiClient({ withCredentials: true })`;
+  use `auth.userInfo()` to confirm the session.
+
+Cookie mode works **only when the app is served from the issuer's origin** (auth's
+own host, or the same reverse proxy): auth's CORS is never credentialed and the
+`__Host-` cookies are host-only. `OAuthClient` throws at construction when the
+page's origin differs from the issuer's. Auth also still returns the tokens in the
+response body, so cookie mode does not hide them from injected script today.
+Cross-domain SPAs use bearer mode (tokens in memory) or a backend-for-frontend.
 
 ## Security
 
@@ -100,7 +109,8 @@ const claims = await verifier.verify(bearerToken) // { subject, tenant (tenant_i
   leeway), the required `iss` and `aud` (string or array), and that the token is an
   access token (ID, refresh and logout tokens are refused). DPoP-bound tokens need
   `verify(token, { proof, method, url })`. Rotates keys on a `kid` miss.
-- httpOnly cookie mode keeps tokens out of JavaScript entirely.
+- Bearer tokens live in memory by default; nothing is written to Web Storage
+  unless you pass a persistent store.
 
 ## Quality
 

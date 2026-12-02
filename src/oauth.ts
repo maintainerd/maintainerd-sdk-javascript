@@ -6,20 +6,22 @@
 //   - 'bearer' (default): tokens are returned in the response body; the app
 //     stores them and attaches `Authorization: Bearer <token>`.
 //   - 'cookie': the app sends `X-Token-Delivery: cookie`; auth sets httpOnly,
-//     Secure `__Host-*` cookies; the app never sees the tokens and calls the API
-//     with credentials included. The most secure option for a same-origin SPA.
+//     Secure `__Host-*` cookies and the app calls the API with credentials
+//     included. Same-origin only (an app served from auth's own host or behind the
+//     same proxy): auth's CORS is never credentialed and the cookies are host-only.
+//     Auth still returns the tokens in the response body too.
 //
 // Security: PKCE (S256), `state` (CSRF), and `nonce` + full id_token
 // verification (signature via JWKS + iss/aud/exp/nonce) in bearer mode.
 
 import { discover, type OidcProvider } from './discovery.js'
 import { randomString, codeChallengeS256 } from './pkce.js'
-import { requestToken } from './http.js'
+import { requestToken, TokenEndpointError } from './http.js'
 import { base64UrlDecodeToString } from './base64url.js'
 import { TokenVerifier } from './verify.js'
 import {
+  memoryTokenStore,
   sessionProfileStore,
-  sessionTokenStore,
   type ProfileStore,
   type TokenSet,
   type TokenStore,
@@ -43,12 +45,13 @@ export interface OAuthConfig {
   postLogoutRedirectUri?: string
   /**
    * How auth delivers tokens: 'bearer' (default, token in body) or 'cookie'
-   * (httpOnly `__Host-*` cookies; the app never touches the tokens).
+   * (httpOnly `__Host-*` cookies). Cookie mode needs the app on the issuer's origin.
    */
   tokenDelivery?: TokenDelivery
   /** Verify the id_token signature + claims in bearer mode (default true). */
   verifyIdToken?: boolean
-  /** Token persistence for bearer mode (defaults to sessionStorage). */
+  /** Token persistence for bearer mode. Defaults to memory, so an XSS cannot read a
+   *  stored refresh token; `sessionTokenStore()` survives reloads at that risk. */
   store?: TokenStore
   /** Account display metadata persistence (defaults to sessionStorage). */
   profileStore?: ProfileStore
@@ -73,6 +76,7 @@ export class OAuthClient {
   private fetchFn: typeof fetch
   private provider?: OidcProvider
   private verifier?: TokenVerifier
+  private refreshing: Promise<TokenSet | null> | null = null
 
   constructor(config: OAuthConfig) {
     if (!config.issuer || !config.clientId || !config.redirectUri) {
@@ -80,7 +84,15 @@ export class OAuthClient {
     }
     this.cfg = config
     this.delivery = config.tokenDelivery ?? 'bearer'
-    this.store = config.store ?? sessionTokenStore()
+    const appOrigin = typeof window === 'undefined' ? undefined : window.location?.origin
+    const issuerOrigin = new URL(config.issuer).origin
+    if (this.delivery === 'cookie' && appOrigin && issuerOrigin !== appOrigin) {
+      throw new Error(
+        `maintainerd: tokenDelivery 'cookie' needs the app on the issuer's origin (${issuerOrigin}), not ${appOrigin}: ` +
+          "auth's cookies are host-only and its CORS is never credentialed. Use 'bearer' or a backend-for-frontend.",
+      )
+    }
+    this.store = config.store ?? memoryTokenStore()
     this.profileStore = config.profileStore ?? sessionProfileStore()
     this.fetchFn = config.fetch ?? fetch
   }
@@ -183,7 +195,12 @@ export class OAuthClient {
     if (!tokens) return null
     if (Date.now() < tokens.expires_at - 30_000) return tokens.access_token
     if (!tokens.refresh_token) return null
-    tokens = await this.refresh(tokens.refresh_token)
+    // Single-flight: auth rotates refresh tokens and refuses a reused one, so parallel
+    // callers must share one refresh (ECO-013).
+    this.refreshing ??= this.refresh(tokens.refresh_token).finally(() => {
+      this.refreshing = null
+    })
+    tokens = await this.refreshing
     return tokens?.access_token ?? null
   }
 
@@ -275,8 +292,13 @@ export class OAuthClient {
       else tokens.id_token = prevIdToken
       this.store.set(tokens)
       return tokens
-    } catch {
-      this.store.set(null) // refresh failed — force re-login
+    } catch (err) {
+      // Another caller already rotated it: use the new tokens.
+      const current = this.store.get()
+      if (current?.refresh_token && current.refresh_token !== refreshToken) return current
+      // A network or server error says nothing about the session: keep it, rethrow.
+      if (!(err instanceof TokenEndpointError) || err.status >= 500) throw err
+      this.store.set(null) // auth refused the refresh token — force re-login
       this.profileStore.set(null)
       return null
     }
