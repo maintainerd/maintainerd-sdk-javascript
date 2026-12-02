@@ -26,4 +26,17 @@ describe('discover', () => {
     const f = (async () => new Response('', { status: 404 })) as unknown as typeof fetch
     await expect(discover('https://iss', f)).rejects.toThrow(/discovery failed/)
   })
+
+  // ECO-025: the hosted login UI host is not the issuer.
+  it('throws an issuer mismatch naming the real issuer', async () => {
+    const f = (async () => new Response(JSON.stringify({ ...doc, issuer: 'https://identity-api.example' }), { status: 200 })) as unknown as typeof fetch
+    await expect(discover('https://identity.example', f)).rejects.toThrow(
+      /issuer mismatch: configured https:\/\/identity\.example, discovery says https:\/\/identity-api\.example/,
+    )
+  })
+
+  it('throws a targeted error when the issuer URL serves HTML (the login app)', async () => {
+    const f = (async () => new Response('<!doctype html><html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })) as unknown as typeof fetch
+    await expect(discover('https://identity.example', f)).rejects.toThrow(/not the issuer/)
+  })
 })

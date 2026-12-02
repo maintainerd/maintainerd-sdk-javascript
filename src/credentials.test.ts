@@ -37,12 +37,16 @@ describe('credentials', () => {
   it('privateKeyJwt signs a valid RFC 7523 client assertion', async () => {
     const pem = await pkcs8Pem()
     let assertion = ''
+    let clientId: string | null = null
     const f = vi.fn(async (_u: string, init: RequestInit) => {
-      assertion = new URLSearchParams(init.body as string).get('client_assertion') ?? ''
+      const form = new URLSearchParams(init.body as string)
+      assertion = form.get('client_assertion') ?? ''
+      clientId = form.get('client_id') // ECO-004: auth refuses the request without it
       return new Response(JSON.stringify({ access_token: 'AT', expires_in: 60 }), { status: 200 })
     }) as unknown as typeof fetch
     const c = privateKeyJwt({ tokenEndpoint: 'https://iss/token', clientId: 'cid', privateKeyPkcs8Pem: pem, keyId: 'k1', fetch: f })
     expect(await c.token()).toBe('AT')
+    expect(clientId).toBe('cid')
 
     const [h, p] = assertion.split('.')
     expect(JSON.parse(base64UrlDecodeToString(h as string)).kid).toBe('k1')

@@ -79,6 +79,9 @@ export function privateKeyJwt(cfg: PrivateKeyJwtConfig): Credentials {
     const assertion = await signClientAssertion(cfg.privateKeyPkcs8Pem, cfg.clientId, cfg.tokenEndpoint, cfg.keyId)
     const form = new URLSearchParams({
       grant_type: 'client_credentials',
+      // RFC 7523 makes client_id optional, but auth looks the client up by it before
+      // reading the assertion and refuses the request without it.
+      client_id: cfg.clientId,
       client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
       client_assertion: assertion,
     })

@@ -7,13 +7,15 @@
 
 export { OAuthClient } from './oauth.js'
 export type { OAuthConfig } from './oauth.js'
-export { sessionTokenStore } from './storage.js'
+export { sessionProfileStore, sessionTokenStore } from './storage.js'
 export { randomString, codeChallengeS256 } from './pkce.js'
+export { normalizeAccountProfile, profileDisplayName, profileInitials } from './profile.js'
+export type { AccountProfile } from './profile.js'
 
 export * from './credentials.js'
 export * from './discovery.js'
 export * from './verify.js'
 export * from './introspect.js'
 export * from './apiClient.js'
-export type { TokenSet, TokenStore } from './storage.js'
-export { memoryTokenStore } from './storage.js'
+export type { ProfileStore, TokenSet, TokenStore } from './storage.js'
+export { memoryProfileStore, memoryTokenStore } from './storage.js'
