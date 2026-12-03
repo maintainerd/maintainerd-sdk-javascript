@@ -20,6 +20,7 @@ const verifier = new TokenVerifier({
   jwksUri: oidc.jwks_uri,
   issuer: oidc.issuer,           // required — auth's APP_PUBLIC_HOSTNAME (the API host)
   audience: process.env.MY_AUD,  // required — auth signs every app's tokens with one key; aud keeps theirs out
+  expectedTenant: process.env.MY_TENANT_ID, // optional, recommended — accept only this tenant's tokens
   leewaySeconds: 60,             // optional clock-skew tolerance (default 60)
 })
 
@@ -49,6 +50,11 @@ await verifier.verify(token, { proof: req.headers.dpop, method: req.method, url:
   time, at most once every 10s), then throws.
 - **Expiry / not-before.** `exp` is required; `exp` and `nbf` are checked with `leewaySeconds` tolerance.
 - **Issuer / audience.** Both are required; a mismatch throws.
+- **Tenant (optional, recommended for resource servers).** Every tenant's tokens share
+  auth's issuer and signing keys, so a resource server that serves one tenant should set
+  `expectedTenant` to that tenant's UUID. A token whose `tenant_id` is missing or
+  different then throws like any invalid token. Unset, any tenant's token for your
+  audience passes.
 - **Token type.** Only access tokens pass: the header must be `typ: at+jwt`
   (RFC 9068) and `token_type` must be `access_token` or `DPoP`. ID, refresh and
   back-channel logout tokens are refused.

@@ -45,6 +45,7 @@ an empty value throws immediately.
 | `jwksUri` | `string` | — (required) | Auth's JWKS endpoint (from discovery). |
 | `issuer` | `string` | — (required) | The token's `iss` must match: auth's `APP_PUBLIC_HOSTNAME` (discovery `issuer`). |
 | `audience` | `string` | — (required) | The token's `aud` must contain it: your API's identifier. |
+| `expectedTenant` | `string` | — | Optional. The access token's `tenant_id` must equal it (recommended for resource servers). |
 | `leewaySeconds` | `number` | `60` | Clock-skew tolerance for `exp`/`nbf`. |
 | `fetch` | `typeof fetch` | global `fetch` | Injectable fetch. |
 

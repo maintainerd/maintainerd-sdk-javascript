@@ -13,6 +13,9 @@ export interface VerifyConfig {
   /** Required. This API's identifier (the token `aud`). Auth signs every tenant's and
    *  client's tokens with one key, so without it any token auth ever issued passes. */
   audience: string
+  /** Optional. Accept only access tokens of this tenant (the `tenant_id` claim, a UUID):
+   *  auth signs every tenant's tokens with one key and issuer. Unset accepts any tenant. */
+  expectedTenant?: string
   /** Allowed clock skew in seconds for exp/nbf (default 60). */
   leewaySeconds?: number
   /** Shared DPoP proof replay guard for replicas (e.g. Redis SET NX with an expiry).
@@ -82,6 +85,7 @@ export class TokenVerifier {
     // Defence in depth on top of typ: the same rule as auth's IsAccessTokenType.
     const type = v.claims.token_type
     if (type !== 'access_token' && type !== 'DPoP') throw new Error('maintainerd: token is not an access token')
+    if (this.cfg.expectedTenant && v.claims.tenant_id !== this.cfg.expectedTenant) throw new Error('maintainerd: tenant mismatch')
     const jkt = (v.claims.cnf as { jkt?: unknown } | undefined)?.jkt
     if (dpop || jkt !== undefined) await this.checkDPoP(token, jkt, dpop)
     return v

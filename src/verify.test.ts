@@ -142,6 +142,17 @@ describe('TokenVerifier', () => {
     await expect(verifier(jwks).verify(await sign(key, access({ iss: 'https://other' })))).rejects.toThrow(/issuer/)
   })
 
+  it('pins the tenant when expectedTenant is set, and accepts any when unset (MTN-002)', async () => {
+    const { key, jwks } = await keyAndJwks()
+    const pinned = verifier(jwks, { expectedTenant: 'tenant-a' })
+    expect((await pinned.verify(await sign(key, access({ tenant_id: 'tenant-a' })))).tenant).toBe('tenant-a')
+    await expect(pinned.verify(await sign(key, access({ tenant_id: 'tenant-b' })))).rejects.toThrow(/tenant mismatch/)
+    await expect(pinned.verify(await sign(key, access()))).rejects.toThrow(/tenant mismatch/)
+    await expect(pinned.verify(await sign(key, access({ tenant: 'tenant-a' })))).rejects.toThrow(/tenant mismatch/)
+    expect((await verifier(jwks).verify(await sign(key, access({ tenant_id: 'tenant-b' })))).tenant).toBe('tenant-b')
+    expect((await verifier(jwks).verify(await sign(key, access()))).subject).toBe('u1')
+  })
+
   it('accepts an array audience containing the expected value', async () => {
     const { key, jwks } = await keyAndJwks()
     const r = await verifier(jwks).verify(await sign(key, access({ aud: ['other', AUD] })))
