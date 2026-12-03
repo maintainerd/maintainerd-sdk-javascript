@@ -127,6 +127,24 @@ npm run test:cov    # vitest + coverage
 npm run build       # tsup → dist/ (esm + cjs + d.ts)
 ```
 
+### Contract test
+
+The unit tests mock `fetch`. `src/contract.test.ts` runs the SDK against a real
+maintainerd-auth instead: discovery, a `clientCredentials` mint for an API audience,
+`TokenVerifier` (issuer, audience, `expectedTenant`, plus wrong-audience and
+wrong-tenant refusals), introspection and revocation. It is skipped unless
+`MAINTAINERD_CONTRACT_ISSUER` is set. Create an API and an `m2m` client linked to
+it in the console, then:
+
+```bash
+MAINTAINERD_CONTRACT_ISSUER=https://identity-api.auth.localhost \
+MAINTAINERD_CONTRACT_CLIENT_ID=… MAINTAINERD_CONTRACT_CLIENT_SECRET=… \
+MAINTAINERD_CONTRACT_AUDIENCE=urn:maintainerd:api:… \
+MAINTAINERD_CONTRACT_TENANT_ID=<tenant uuid> \
+NODE_EXTRA_CA_CERTS=/path/to/local-ca.pem \
+npx vitest run src/contract.test.ts
+```
+
 ## Documentation
 
 Full developer guides are in [`docs/`](./docs) — getting started, browser auth
