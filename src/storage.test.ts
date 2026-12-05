@@ -11,6 +11,8 @@ const sample: TokenSet = { access_token: 'a', token_type: 'Bearer', expires_at: 
 const profile = {
   subject: 'u1',
   displayName: 'Reyco Seguma',
+  givenName: 'Reyco',
+  familyName: 'Seguma',
   email: 'reyco@example.test',
   emailVerified: true,
   pictureUrl: '',
