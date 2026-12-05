@@ -1,35 +1,30 @@
+/** The signed-in user, read from OIDC Core §5.1 standard claims (ID token or userinfo). */
 export interface AccountProfile {
   subject: string
   displayName: string
+  givenName: string
+  familyName: string
   email: string
   emailVerified: boolean | null
   pictureUrl: string
   preferredUsername: string
+  /** Seconds since the epoch. */
   updatedAt: number | null
 }
 
-function stringClaim(claims: Record<string, unknown>, ...keys: string[]): string {
-  for (const key of keys) {
-    const value = claims[key]
-    if (typeof value === 'string' && value.trim() !== '') return value.trim()
-  }
-  return ''
+function stringClaim(claims: Record<string, unknown>, key: string): string {
+  const value = claims[key]
+  return typeof value === 'string' ? value.trim() : ''
 }
 
-function booleanClaim(claims: Record<string, unknown>, ...keys: string[]): boolean | null {
-  for (const key of keys) {
-    const value = claims[key]
-    if (typeof value === 'boolean') return value
-  }
-  return null
+function booleanClaim(claims: Record<string, unknown>, key: string): boolean | null {
+  const value = claims[key]
+  return typeof value === 'boolean' ? value : null
 }
 
-function numberClaim(claims: Record<string, unknown>, ...keys: string[]): number | null {
-  for (const key of keys) {
-    const value = claims[key]
-    if (typeof value === 'number' && Number.isFinite(value)) return value
-  }
-  return null
+function numberClaim(claims: Record<string, unknown>, key: string): number | null {
+  const value = claims[key]
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
 export function normalizeAccountProfile(
@@ -37,21 +32,29 @@ export function normalizeAccountProfile(
 ): AccountProfile | null {
   if (!claims) return null
 
-  const subject = stringClaim(claims, 'sub', 'subject', 'user_id', 'user_uuid')
+  const subject = stringClaim(claims, 'sub')
   const email = stringClaim(claims, 'email')
+  const givenName = stringClaim(claims, 'given_name')
+  const familyName = stringClaim(claims, 'family_name')
+  const preferredUsername = stringClaim(claims, 'preferred_username')
   const displayName =
-    stringClaim(claims, 'name', 'display_name', 'displayName', 'preferred_username') || email
+    stringClaim(claims, 'name') ||
+    [givenName, familyName].filter(Boolean).join(' ') ||
+    preferredUsername ||
+    email
 
   if (!subject && !displayName && !email) return null
 
   return {
     subject,
     displayName,
+    givenName,
+    familyName,
     email,
-    emailVerified: booleanClaim(claims, 'email_verified', 'emailVerified'),
-    pictureUrl: stringClaim(claims, 'picture', 'picture_url', 'avatar_url', 'profile_url'),
-    preferredUsername: stringClaim(claims, 'preferred_username', 'username'),
-    updatedAt: numberClaim(claims, 'updated_at', 'updatedAt'),
+    emailVerified: booleanClaim(claims, 'email_verified'),
+    pictureUrl: stringClaim(claims, 'picture'),
+    preferredUsername,
+    updatedAt: numberClaim(claims, 'updated_at'),
   }
 }
 
