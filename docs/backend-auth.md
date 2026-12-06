@@ -13,6 +13,7 @@ The service holds a private key; auth holds the matching public key. The SDK sig
 a short-lived JWT assertion and exchanges it for an access token. No shared secret
 ever crosses the wire.
 
+<!-- snippet: backend-auth/private-key-jwt -->
 ```ts
 import { privateKeyJwt, discover } from '@maintainerd/maintainerd-sdk-javascript'
 
@@ -37,6 +38,7 @@ store / env var — never in source or the browser.
 The classic client-id + client-secret grant. Simpler to set up, but the secret is a
 bearer credential you must protect.
 
+<!-- snippet: backend-auth/client-credentials -->
 ```ts
 import { clientCredentials, discover } from '@maintainerd/maintainerd-sdk-javascript'
 
