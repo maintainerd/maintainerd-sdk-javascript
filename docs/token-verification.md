@@ -11,6 +11,7 @@ request) or ask auth **remotely** via introspection (authoritative for revocatio
 standard claims. It caches the JWKS and refetches it on a `kid` miss (at most once
 every 10 seconds).
 
+<!-- snippet: token-verification/verifier -->
 ```ts
 import { TokenVerifier, discover } from '@maintainerd/maintainerd-sdk-javascript'
 
@@ -26,8 +27,13 @@ const verifier = new TokenVerifier({
 
 const result = await verifier.verify(bearerToken)
 // result: { subject, tenant, scopes, permissions, claims }
+```
 
-// DPoP (`Authorization: DPoP <token>`): pass the proof and the request
+A DPoP request (`Authorization: DPoP <token>`) carries a DPoP-bound token: pass the
+proof and the request too. A plain bearer token sent this way is refused.
+
+<!-- snippet: token-verification/dpop -->
+```ts
 await verifier.verify(token, { proof: req.headers.dpop, method: req.method, url: `https://${req.headers.host}${req.url}` })
 ```
 
@@ -69,6 +75,7 @@ Every failure throws; a resolved promise means the token is valid. Authorize on
 `permissions` (what the caller holds). `scopes` is only what the client was allowed
 to ask for, an operator-edited list, so it must not grant on its own:
 
+<!-- snippet: token-verification/authorize -->
 ```ts
 const { tenant, permissions } = await verifier.verify(token)
 if (tenant !== requestTenantId) throw forbidden() // tenant_id is the tenant UUID
@@ -91,6 +98,7 @@ Ask auth directly whether a token is active. This reflects **revocation** in rea
 time (local verification can't — a JWT is valid until it expires). Use it for
 high-value operations or opaque tokens.
 
+<!-- snippet: token-verification/introspect -->
 ```ts
 import { introspect, discover } from '@maintainerd/maintainerd-sdk-javascript'
 
@@ -115,6 +123,7 @@ The result is the introspection response — `{ active, sub, scope, exp, ... }`.
 
 Invalidate a token at auth (e.g. on logout for a confidential client).
 
+<!-- snippet: token-verification/revoke -->
 ```ts
 import { revoke } from '@maintainerd/maintainerd-sdk-javascript'
 

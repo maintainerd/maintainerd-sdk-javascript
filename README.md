@@ -63,6 +63,7 @@ const tenants = await api.get('/tenants')
 
 ### Backend (Node) — authenticate as a service + verify tokens
 
+<!-- snippet: readme/backend -->
 ```ts
 import { privateKeyJwt, TokenVerifier, ApiClient, discover } from '@maintainerd/maintainerd-sdk-javascript'
 
@@ -129,21 +130,36 @@ npm run build       # tsup → dist/ (esm + cjs + d.ts)
 
 ### Contract test
 
-The unit tests mock `fetch`. `src/contract.test.ts` runs the SDK against a real
-maintainerd-auth instead: discovery, a `clientCredentials` mint for an API audience,
-`TokenVerifier` (issuer, audience, `expectedTenant`, plus wrong-audience and
-wrong-tenant refusals), introspection and revocation. It is skipped unless
-`MAINTAINERD_CONTRACT_ISSUER` is set. Create an API and an `m2m` client linked to
-it in the console, then:
+The unit tests mock `fetch`. Two suites run the SDK against a real maintainerd-auth
+instead, and CI runs both on every PR and nightly (`.github/workflows/contract.yml`):
+
+- `src/contract.test.ts`: discovery; `clientCredentials` and `privateKeyJwt` mints
+  for an API audience; `TokenVerifier` (issuer, audience, `expectedTenant`, and
+  wrong-audience, wrong-issuer, wrong-tenant and ID-token refusals); introspection
+  and revocation; and `OAuthClient` login with code + PKCE, callback, refresh
+  rotation, userinfo and logout. The hosted login is played over HTTP, as auth's own
+  e2e tests do, not in a browser.
+- `src/docs.contract.test.ts`: every `ts` block in this README and `docs/` marked
+  `<!-- snippet: <name> -->` runs as written. Marking a block without running it
+  in that suite, or a block that stops working against auth, fails it.
+
+Both skip unless `MAINTAINERD_CONTRACT_ISSUER` is set. `contract/up.sh` starts the
+pinned auth image from `contract/compose.yml` (needs Docker, openssl and Node),
+seeds it through first-run setup and the management API with credentials generated
+for the run, and writes the variables to `contract/.env`:
 
 ```bash
-MAINTAINERD_CONTRACT_ISSUER=https://identity-api.auth.localhost \
-MAINTAINERD_CONTRACT_CLIENT_ID=… MAINTAINERD_CONTRACT_CLIENT_SECRET=… \
-MAINTAINERD_CONTRACT_AUDIENCE=urn:maintainerd:api:… \
-MAINTAINERD_CONTRACT_TENANT_ID=<tenant uuid> \
-NODE_EXTRA_CA_CERTS=/path/to/local-ca.pem \
-npx vitest run src/contract.test.ts
+contract/up.sh
+set -a; . contract/.env; set +a
+npx vitest run src/contract.test.ts src/docs.contract.test.ts
+contract/down.sh
 ```
+
+To use your own auth instead, create an API, an `m2m` client linked to it and note
+the tenant UUID, then set `MAINTAINERD_CONTRACT_ISSUER`, `_CLIENT_ID`,
+`_CLIENT_SECRET`, `_AUDIENCE` and `_TENANT_ID` (and `NODE_EXTRA_CA_CERTS` for a
+local CA). The rest of the variables `contract/seed.mjs` writes (private_key_jwt
+client, SPA client, user) are needed for the other cases.
 
 ## Documentation
 

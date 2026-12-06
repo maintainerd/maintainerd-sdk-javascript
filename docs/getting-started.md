@@ -45,6 +45,7 @@ For backend M2M you also hold a **private key** (PKCS#8 PEM) or a **client secre
 
 ## First login (browser)
 
+<!-- snippet: getting-started/oauth-client -->
 ```ts
 import { OAuthClient } from '@maintainerd/maintainerd-sdk-javascript/browser'
 
@@ -58,12 +59,14 @@ export const auth = new OAuthClient({
 
 Kick off login when the user is unauthenticated:
 
+<!-- snippet: getting-started/login -->
 ```ts
 if (!auth.isAuthenticated()) await auth.login() // redirects to the identity app
 ```
 
 Handle the redirect back on your callback route:
 
+<!-- snippet: getting-started/callback -->
 ```ts
 // e.g. /auth/callback page
 const { returnTo } = await auth.handleCallback()
@@ -75,6 +78,7 @@ for refresh, logout, userinfo, and the cookie delivery mode.
 
 ## First verified request (backend)
 
+<!-- snippet: getting-started/verify -->
 ```ts
 import { TokenVerifier, discover } from '@maintainerd/maintainerd-sdk-javascript'
 
