@@ -217,6 +217,7 @@ describe('TokenVerifier DPoP', () => {
     await expect(v.verify(token, { proof: await proof(other, token), method: 'GET', url: URL_ })).rejects.toThrow(/DPoP/)
     await expect(v.verify(token, { proof: await proof(c, token, 'GET', 'https://api.example/admin'), method: 'GET', url: URL_ })).rejects.toThrow(/DPoP/)
     await expect(v.verify(token, { proof: undefined, method: 'GET', url: URL_ })).rejects.toThrow(/DPoP/)
+    await expect(v.verify(token, { proof: await proof(c, token, 'GET', 'not a url'), method: 'GET', url: URL_ })).rejects.toThrow(/htm\/htu/)
   })
 
   it('uses a shared replayCache so replicas refuse a proof another accepted', async () => {

@@ -83,4 +83,9 @@ describe('profile stores', () => {
     expect(session.get()).toBeNull()
     expect(memory.get()).toBeNull()
   })
+
+  it('reads a malformed stored profile as none', () => {
+    sessionStorage.setItem('profile', '{not json')
+    expect(sessionProfileStore('profile').get()).toBeNull()
+  })
 })
