@@ -167,6 +167,33 @@ describe('OAuthClient bearer mode', () => {
   })
 })
 
+describe('OAuthClient profile', () => {
+  it('profile() normalizes userinfo, is null when signed out, and clearProfile() drops it', async () => {
+    sessionMap.set('maintainerd.oauth.tx', JSON.stringify({ state: 'S', nonce: 'N', verifier: 'V', returnTo: '/' }))
+    const fetch = router({
+      '/token': () => new Response(JSON.stringify({ access_token: 'AT', expires_in: 3600 }), { status: 200 }),
+      '/userinfo': () => new Response(JSON.stringify({ sub: 'u1', name: 'Ada Admin', email: 'a@b.c' }), { status: 200 }),
+    })
+    const client = new OAuthClient({ issuer: 'https://iss', clientId: 'c', redirectUri: 'https://app/cb', verifyIdToken: false, profileStore: memoryProfileStore(), fetch })
+    expect(await client.profile()).toBeNull() // no session yet
+    await client.handleCallback('https://app/cb?code=abc&state=S')
+    expect((await client.profile())?.displayName).toBe('Ada Admin')
+    expect(client.getProfile()?.subject).toBe('u1')
+    client.clearProfile()
+    expect(client.getProfile()).toBeNull()
+  })
+
+  it('stores no profile from an id_token whose payload is not JSON', async () => {
+    sessionMap.set('maintainerd.oauth.tx', JSON.stringify({ state: 'S', nonce: 'N', verifier: 'V', returnTo: '/' }))
+    const fetch = router({
+      '/token': () => new Response(JSON.stringify({ access_token: 'AT', expires_in: 3600, id_token: 'h.bm90LWpzb24.s' }), { status: 200 }),
+    })
+    const client = new OAuthClient({ issuer: 'https://iss', clientId: 'c', redirectUri: 'https://app/cb', verifyIdToken: false, profileStore: memoryProfileStore(), fetch })
+    await client.handleCallback('https://app/cb?code=abc&state=S')
+    expect(client.getProfile()).toBeNull()
+  })
+})
+
 describe('OAuthClient refresh + logout edges', () => {
   // ECO-035: a refreshed ID token is verified before it replaces the stored one.
   it('keeps the stored id_token and profile when a refreshed one fails verification', async () => {
