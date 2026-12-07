@@ -15,6 +15,7 @@ or Svelte bindings — so it drops into any stack.
 | API client | A thin `fetch` wrapper that attaches the token and handles 401s | [api-client](./api-client.md) |
 | Introspection / revocation | Ask auth whether a token is active (RFC 7662) or revoke one (RFC 7009) | [token-verification](./token-verification.md#introspection--revocation) |
 | OIDC discovery | Resolve auth's endpoints from its issuer URL | [configuration](./configuration.md#discovery) |
+| PDP, policy bundle, control plane (Node) | Ask auth's PDP, cache your policy bundle, drive auth's control-plane gRPC as core | [pdp-and-control-plane](./pdp-and-control-plane.md) |
 
 ## Guides
 
@@ -25,6 +26,7 @@ or Svelte bindings — so it drops into any stack.
 5. **[API client](./api-client.md)** — making authenticated requests, both bearer and cookie modes.
 6. **[Configuration reference](./configuration.md)** — every config object, field by field.
 7. **[Security model](./security.md)** — what the SDK enforces and why, plus your responsibilities.
+8. **[PDP and control plane](./pdp-and-control-plane.md)** — the Node-only `/grpc` entry: `authorize`, the policy bundle and auth's control-plane services.
 
 ## Requirements
 

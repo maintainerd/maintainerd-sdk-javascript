@@ -25,16 +25,22 @@ npm install @maintainerd/maintainerd-sdk-javascript
   included.
 - **API client** — a small fetch wrapper that attaches the token and surfaces 401s.
 - **OIDC discovery** — resolve auth's endpoints from its issuer.
+- **PDP and control plane (Node)** — `authorize()` against auth's PDP (a failure
+  is a deny), a policy-bundle cache with ETags, and typed gRPC clients for the
+  control-plane services maintainerd core drives
+  ([guide](./docs/pdp-and-control-plane.md)).
 
-## Two entry points
+## Entry points
 
-The interactive login needs `window`/`sessionStorage`; everything else is
-isomorphic. So the package is split so Node never imports browser globals:
+The interactive login needs `window`/`sessionStorage`; the gRPC clients need
+Node's `http2`; everything else is isomorphic. So the package is split so Node
+never imports browser globals and browsers never import gRPC:
 
 | Import | Runs in | Contains |
 |--------|---------|----------|
 | `@maintainerd/maintainerd-sdk-javascript` | **browser + Node** | `clientCredentials`, `privateKeyJwt`, `staticToken`, `TokenVerifier`, `introspect`, `revoke`, `discover`, `ApiClient` |
 | `@maintainerd/maintainerd-sdk-javascript/browser` | **browser only** | `OAuthClient` (interactive login), `sessionTokenStore` — plus a re-export of the core |
+| `@maintainerd/maintainerd-sdk-javascript/grpc` | **Node ≥ 20 only** | `authGrpc`, `authGrpcTransport` (auth's PDP, policy bundle and control plane over mutual TLS), `withSetupToken`. Needs the optional peers `@bufbuild/protobuf`, `@connectrpc/connect` and `@connectrpc/connect-node` |
 
 ## Quick start
 
@@ -139,19 +145,26 @@ instead, and CI runs both on every PR and nightly (`.github/workflows/contract.y
   and revocation; and `OAuthClient` login with code + PKCE, callback, refresh
   rotation, userinfo and logout. The hosted login is played over HTTP, as auth's own
   e2e tests do, not in a browser.
+- `src/grpc.contract.test.ts`: the `/grpc` entry over mutual TLS with a
+  `privateKeyJwt` control token minted with no audience: `authorize` allow and
+  deny, the policy bundle's ETag round trip, a control-plane read, a refused
+  call without the token, and an unreachable PDP answering deny.
 - `src/docs.contract.test.ts`: every `ts` block in this README and `docs/` marked
   `<!-- snippet: <name> -->` runs as written. Marking a block without running it
   in that suite, or a block that stops working against auth, fails it.
 
-Both skip unless `MAINTAINERD_CONTRACT_ISSUER` is set. `contract/up.sh` starts the
-pinned auth image from `contract/compose.yml` (needs Docker, openssl and Node),
-seeds it through first-run setup and the management API with credentials generated
-for the run, and writes the variables to `contract/.env`:
+They skip unless `MAINTAINERD_CONTRACT_ISSUER` is set (the gRPC suite also needs
+`MAINTAINERD_CONTRACT_GRPC_ADDR`). `contract/up.sh` starts the pinned auth image
+from `contract/compose.yml` (needs Docker, openssl and Node) with the control plane
+on and a throwaway CA, server and client certificate for its gRPC listener. It
+bootstraps auth over gRPC as core does (`SetupService`, through `grpcurl` pinned by
+digest), seeds the rest through the management API with credentials generated for
+the run, and writes the variables to `contract/.env`:
 
 ```bash
 contract/up.sh
 set -a; . contract/.env; set +a
-npx vitest run src/contract.test.ts src/docs.contract.test.ts
+npx vitest run src/contract.test.ts src/grpc.contract.test.ts src/docs.contract.test.ts
 contract/down.sh
 ```
 

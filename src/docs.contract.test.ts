@@ -58,7 +58,10 @@ describe.skipIf(!issuer)('contract: docs snippets against live maintainerd-auth'
     let src = snippets.get(name)
     if (src === undefined) throw new Error(`no snippet marked ${name}`)
     ran.add(name)
-    src = src.replaceAll(`'${PKG}/browser'`, JSON.stringify(join(ROOT, 'src/browser.ts'))).replaceAll(`'${PKG}'`, JSON.stringify(join(ROOT, 'src/index.ts')))
+    src = src
+      .replaceAll(`'${PKG}/browser'`, JSON.stringify(join(ROOT, 'src/browser.ts')))
+      .replaceAll(`'${PKG}/grpc'`, JSON.stringify(join(ROOT, 'src/grpc.ts')))
+      .replaceAll(`'${PKG}'`, JSON.stringify(join(ROOT, 'src/index.ts')))
     for (const [from, to] of Object.entries(opts.replace ?? {})) {
       if (!src.includes(from)) throw new Error(`snippet ${name} no longer contains ${from}`)
       src = src.replaceAll(from, to)
@@ -92,6 +95,26 @@ describe.skipIf(!issuer)('contract: docs snippets against live maintainerd-auth'
   // The guides' audience is the API the seed registers (https://core.maintainerd.local).
   it('the seeded API is the guides\' audience', () => {
     expect(need('MAINTAINERD_CONTRACT_AUDIENCE')).toBe('https://core.maintainerd.local')
+  })
+
+  it('pdp-and-control-plane: authorize and a control-plane RPC over mutual TLS', async () => {
+    const tenantId = need('MAINTAINERD_CONTRACT_TENANT_ID')
+    const forbidden = () => new Error('forbidden')
+    const { decision, tenant } = await run('pdp/authorize', {
+      env: {
+        ISSUER: issuer!,
+        CONTROL_CLIENT_ID: need('MAINTAINERD_CONTRACT_CONTROL_CLIENT_ID'),
+        CONTROL_PRIVATE_KEY: readFileSync(need('MAINTAINERD_CONTRACT_CONTROL_KEY_FILE'), 'utf8'),
+        AUTH_GRPC_ADDR: need('MAINTAINERD_CONTRACT_GRPC_ADDR'),
+        AUTH_CA_FILE: need('MAINTAINERD_CONTRACT_GRPC_CA_FILE'),
+        CORE_CERT_FILE: need('MAINTAINERD_CONTRACT_GRPC_CERT_FILE'),
+        CORE_KEY_FILE: need('MAINTAINERD_CONTRACT_GRPC_KEY_FILE'),
+      },
+      given: { tenantSlug: need('MAINTAINERD_CONTRACT_TENANT_NAME'), tenantId, forbidden },
+      exports: ['decision', 'tenant'],
+    })
+    expect(decision.allowed).toBe(true)
+    expect(tenant.tenantId).toBe(tenantId)
   })
 
   it('backend-auth: privateKeyJwt', async () => {

@@ -34,6 +34,12 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      # src/gen must equal what buf.gen.yaml generates from auth's protos (ECO-041).
+      - name: Generated gRPC code is up to date
+        run: |
+          npm run proto
+          git diff --exit-code -- src/gen
+          test -z "$(git ls-files --others --exclude-standard -- src/gen)"
       - run: npm run typecheck
       - run: npm run test:cov
       - run: npm run build
