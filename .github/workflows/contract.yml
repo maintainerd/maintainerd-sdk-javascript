@@ -2,10 +2,13 @@ name: Contract
 
 # The SDK against a real maintainerd-auth (ECO-027, TST-021 case 7), with the
 # docs' snippets (ECO-026): contract/up.sh starts the published auth image pinned
-# by digest in contract/compose.yml (Postgres 17, Redis 7), seeds it through
-# first-run setup and the management API (a tenant, an API, m2m, private_key_jwt
-# and SPA clients, a user) with credentials generated for this run, and exports
-# the MAINTAINERD_CONTRACT_* variables. No repository secrets are used.
+# by digest in contract/compose.yml (Postgres 17, Redis 7) with its gRPC control
+# plane on behind a throwaway mutual-TLS CA, bootstraps it over gRPC as core does
+# (the system tenant, the "core" control service and its private_key_jwt control
+# client, the admin; ECO-041), seeds the rest through the management API (an API,
+# m2m, private_key_jwt and SPA clients, a user) with credentials generated for
+# this run, and exports the MAINTAINERD_CONTRACT_* variables. No repository
+# secrets are used.
 #
 # Nightly as well as on PRs, so a flaky or broken run surfaces before the next PR.
 
@@ -46,11 +49,11 @@ jobs:
         env:
           # Fails the run if the variables went missing and the suites skipped.
           MAINTAINERD_CONTRACT_REQUIRED: "1"
-        run: npx vitest run src/contract.test.ts src/docs.contract.test.ts --reporter=verbose
+        run: npx vitest run src/contract.test.ts src/grpc.contract.test.ts src/docs.contract.test.ts --reporter=verbose
 
       - name: Auth logs
         if: ${{ failure() }}
-        run: DB_PASSWORD=unused docker compose -f contract/compose.yml logs auth
+        run: DB_PASSWORD=unused CONTRACT_TLS_DIR="$PWD/contract/.run/tls" docker compose -f contract/compose.yml logs auth
 
       - name: Stop
         if: ${{ always() }}

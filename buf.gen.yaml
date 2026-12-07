@@ -1,0 +1,18 @@
+# TypeScript for maintainerd-auth's gRPC API (ECO-041), generated from auth's
+# published buf module (ECO-040) into src/gen. Regenerate with `npm run proto`;
+# CI fails when the committed code differs.
+version: v2
+inputs:
+  - git_repo: https://github.com/maintainerd/maintainerd-auth.git
+    # TODO(ECO-040): maintainerd-auth PR #125 (branch gap-g5-protos). Pin to the
+    # release tag (tag: vX.Y.Z) once that PR merges and auth cuts a release.
+    ref: 5671bd3787bc7140c3fabf47fae3b64e9d9b2172
+    depth: 50
+    subdir: proto
+plugins:
+  - local: protoc-gen-es
+    out: src/gen
+    opt:
+      - target=ts
+      - import_extension=js
+clean: true
