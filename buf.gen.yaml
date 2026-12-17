@@ -6,7 +6,7 @@ inputs:
   - git_repo: https://github.com/maintainerd/maintainerd-auth.git
     # TODO(ECO-040): maintainerd-auth PR #125 (branch gap-g5-protos). Pin to the
     # release tag (tag: vX.Y.Z) once that PR merges and auth cuts a release.
-    ref: 5671bd3787bc7140c3fabf47fae3b64e9d9b2172
+    ref: 9f2e3d23dc3a8772f687f528693498b48ec8289b
     depth: 50
     subdir: proto
 plugins:
